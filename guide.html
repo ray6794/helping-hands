@@ -5,59 +5,60 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Getting started · Helping Hands</title>
   <link rel="icon" type="image/svg+xml" href="./icon.svg" />
-  <link rel="stylesheet" href="./style.css" />
   <meta name="theme-color" content="#16213e" />
   <style>
-    body { display: block; overflow: auto; }
-    .guide { max-width: 760px; margin: 0 auto; padding: 22px 18px 60px; font-size: 15px; line-height: 1.6; }
-    .guide h1 { font-size: 30px; color: var(--navy); margin: 6px 0 4px; letter-spacing: -.02em; }
-    .guide h2 { font-size: 20px; margin: 34px 0 8px; text-transform: none; letter-spacing: -.01em; }
-    .guide h3 { font-size: 16px; color: var(--navy); margin: 20px 0 4px; }
-    .guide .lede { font-size: 17px; color: var(--body); }
-    .guide .hero { display: flex; gap: 16px; align-items: center; }
-    .guide .hero img { width: 72px; height: 72px; border-radius: 18px; box-shadow: 0 8px 22px rgba(91, 91, 214, .3); }
-    .guide .box { border: 1px solid var(--line); background: var(--card); border-radius: 12px; padding: 12px 16px; margin: 12px 0; }
-    .guide .tip { border-left: 4px solid var(--cyan); background: #effaf8; border-radius: 8px; padding: 10px 14px; margin: 12px 0; }
-    .guide .warn { border-left: 4px solid var(--amber); background: #fff6e6; border-radius: 8px; padding: 10px 14px; margin: 12px 0; }
-    .guide table { border-collapse: collapse; width: 100%; font-size: 14px; }
-    .guide th, .guide td { text-align: left; border-bottom: 1px solid var(--line); padding: 7px 6px; vertical-align: top; }
-    .guide nav ol { columns: 2; font-size: 14px; }
-    .guide a { color: var(--blue); }
-    .back { display: inline-block; margin-bottom: 8px; font-weight: 600; text-decoration: none; }
+    :root { --ink:#16213e; --blue:#5b5bd6; --teal:#2ec4b6; --amber:#ffb547; --line:#e1e6f0; --body:#3a4460; --muted:#6b7591; }
+    * { box-sizing: border-box; }
+    body { margin:0; background:#f4f6fb; color:var(--body); font:16px/1.6 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+    header { background:var(--ink); color:#fff; padding:12px 18px; display:flex; gap:10px; align-items:center; position:sticky; top:0; z-index:2; }
+    header img { width:30px; height:30px; border-radius:8px; }
+    header b { display:block; font-size:15px; line-height:1.1; } header small { opacity:.7; font-size:12px; }
+    header a { margin-left:auto; color:#fff; text-decoration:none; font-weight:600; font-size:14px; background:rgba(255,255,255,.12); padding:7px 12px; border-radius:999px; }
+    main { max-width:760px; margin:0 auto; padding:24px 18px 70px; }
+    .hero { background:linear-gradient(135deg,#2ec4b6,#5b5bd6); color:#fff; border-radius:20px; padding:22px; display:flex; gap:16px; align-items:center; }
+    .hero img { width:64px; height:64px; border-radius:16px; box-shadow:0 6px 18px rgba(0,0,0,.18); flex:none; }
+    .hero h1 { margin:0 0 4px; font-size:26px; letter-spacing:-.02em; color:#fff; } .hero p { margin:0; }
+    h2 { color:var(--ink); font-size:21px; margin:36px 0 8px; letter-spacing:-.01em; scroll-margin-top:70px; }
+    h3 { color:var(--ink); font-size:16px; margin:20px 0 4px; }
+    a { color:var(--blue); }
+    .toc { background:#fff; border:1px solid var(--line); border-radius:16px; padding:12px 18px; margin:18px 0; }
+    .toc ol { margin:6px 0; padding-left:20px; columns:2; column-gap:28px; font-size:15px; }
+    @media (max-width:560px) { .toc ol { columns:1; } .hero { flex-direction:column; text-align:center; } }
+    .cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:10px; margin:12px 0; }
+    .card { background:#fff; border:1px solid var(--line); border-radius:14px; padding:12px 14px; font-size:15px; }
+    .card b { color:var(--ink); display:block; margin-bottom:2px; }
+    .tip { border-left:4px solid var(--teal); background:#effaf8; border-radius:10px; padding:10px 14px; margin:12px 0; }
+    .warn { border-left:4px solid var(--amber); background:#fff6e6; border-radius:10px; padding:10px 14px; margin:12px 0; }
+    table { border-collapse:collapse; width:100%; font-size:15px; background:#fff; border-radius:12px; overflow:hidden; }
+    th, td { text-align:left; border-bottom:1px solid var(--line); padding:9px 10px; vertical-align:top; }
+    th { color:var(--ink); width:38%; }
+    .flow { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin:10px 0; font-size:14px; }
+    .flow span { background:#eef0ff; color:var(--ink); border-radius:999px; padding:4px 11px; font-weight:600; }
+    .hint { color:var(--muted); font-size:14px; }
   </style>
 </head>
 <body>
-  <header class="topbar">
-    <div class="brand">
-      <img class="shield" src="./icon.svg" alt="" />
-      <span class="wordmark"><b>Helping Hands</b><small>Live Call Coach</small></span>
-    </div>
-  </header>
-  <div class="dawn-rule"></div>
-
-  <main class="guide">
-    <a class="back" href="./">&larr; Back to the app</a>
+  <header><img src="./icon.svg" alt="" /><div><b>Helping Hands</b><small>Live Call Coach</small></div><a href="./">Open the app</a></header>
+  <main>
     <div class="hero">
       <img src="./icon.svg" alt="" />
-      <div>
-        <h1>Getting started</h1>
-        <p class="lede">Helping Hands listens to your call, writes a live transcript, and quietly suggests what to say next. After the call it writes a recap, a follow-up text and a calendar event.</p>
-      </div>
+      <div><h1>Getting started</h1>
+      <p>A live call coach and AI note-taker. It listens to your call, suggests what to say while you talk, and writes the notes when you hang up.</p></div>
     </div>
 
-    <nav class="box">
-      <b>In this guide</b>
+    <nav class="toc"><b>In this guide</b>
       <ol>
         <li><a href="#need">What you need</a></li>
-        <li><a href="#install">Install it on your phone or computer</a></li>
-        <li><a href="#keys">Get your two keys</a></li>
-        <li><a href="#about">Tell it about you</a></li>
-        <li><a href="#playbooks">Playbooks (templates)</a></li>
-        <li><a href="#call">Your first call</a></li>
+        <li><a href="#install">Put it on your home screen</a></li>
+        <li><a href="#setup">First-time setup</a></li>
+        <li><a href="#modes">Three ways to start</a></li>
+        <li><a href="#flow">Starting a call, step by step</a></li>
         <li><a href="#audio">Where the call audio comes from</a></li>
         <li><a href="#during">During the call</a></li>
-        <li><a href="#after">After the call</a></li>
-        <li><a href="#practice">Practice mode</a></li>
+        <li><a href="#after">After the call: notes and follow-up</a></li>
+        <li><a href="#playbooks">Playbooks and the template library</a></li>
+        <li><a href="#builder">Build your own playbook</a></li>
+        <li><a href="#calls">Your calls library</a></li>
         <li><a href="#data">Your data and privacy</a></li>
         <li><a href="#cost">What it costs</a></li>
         <li><a href="#law">Recording and consent</a></li>
@@ -67,22 +68,22 @@
 
     <h2 id="need">1. What you need</h2>
     <ul>
-      <li><b>A browser:</b> Chrome or Edge on a computer works best. Chrome on Android and Safari on iPhone work for in-person and speakerphone calls.</li>
-      <li><b>A Claude key</b> from Anthropic (for the coaching) and <b>a Deepgram key</b> (for the live transcript). Both are pay-as-you-go. Setup takes about 5 minutes.</li>
-      <li><b>Headphones</b> for calls on a computer, so your mic only hears you.</li>
+      <li>Chrome or Edge on a computer works best. Phones work too, for calls on speaker or in-person meetings.</li>
+      <li>A <b>Claude key</b> (for coaching and notes) and a <b>Deepgram key</b> (for the live transcript). Both are pay-as-you-go and cost cents per call. Setup shows you where to get them.</li>
+      <li>Headphones help on computer calls, so your voice and theirs stay apart.</li>
     </ul>
-    <p>The first time you open the app, a short <b>setup guide</b> walks you through everything below. You can run it again from <b>Settings</b>.</p>
 
-    <h2 id="install">2. Install it</h2>
-    <p>Helping Hands is a web app, so there's no app store. Open the link, then add it to your home screen so it opens like any other app.</p>
+    <h2 id="install">2. Put it on your home screen</h2>
+    <p>Helping Hands is a web app, so there's no app store. Open the link once, then add it to your home screen and it opens like any other app.</p>
     <table>
       <tr><th>Android (Chrome)</th><td>Menu (three dots), then <b>Add to Home screen</b> or <b>Install app</b>.</td></tr>
       <tr><th>iPhone or iPad (Safari)</th><td>The Share button, then <b>Add to Home Screen</b>.</td></tr>
-      <tr><th>Windows or Mac (Chrome or Edge)</th><td>The install icon at the right end of the address bar, or the <b>Install app</b> button at the top of Helping Hands.</td></tr>
+      <tr><th>Windows or Mac (Chrome or Edge)</th><td>The install icon at the right end of the address bar.</td></tr>
     </table>
-    <div class="tip">Your setup lives on each device separately. To move it, use <b>Settings, Back up everything</b> on one device and <b>Import a file</b> on the other.</div>
 
-    <h2 id="keys">3. Get your two keys</h2>
+    <h2 id="setup">3. First-time setup (about 3 minutes)</h2>
+    <p>The first time you open it, a short setup asks for two things. You can also tap <b>Look around first</b> and do it later from Settings.</p>
+    <h3>Step 1: your two keys</h3>
     <h3>Claude key (coaching)</h3>
     <ol>
       <li>Go to <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener">platform.claude.com</a> and sign in or create an account.</li>
@@ -97,87 +98,98 @@
     <p>The setup guide tests both keys and tells you if one is wrong. You can change them any time in <b>Settings</b>.</p>
     <div class="warn">Treat your keys like passwords. Only save them on your own devices, which should have a screen lock. If a key leaks, delete it on the provider's website and make a new one.</div>
 
-    <h2 id="about">4. Tell it about you</h2>
-    <p>In the setup guide or under <b>Settings, About you</b>, write a few lines the way you'd brief a new assistant:</p>
-    <ul>
-      <li><b>What you do:</b> your business or role, what you offer, and where.</li>
-      <li><b>Standard answers:</b> prices, policies, guarantees, hours. Claude <b>never makes up</b> prices or promises. If it isn't written down, it suggests offering to confirm and follow up.</li>
-      <li><b>Names and words to recognize:</b> your business name, products, towns and jargon, so the transcript spells them right.</li>
-    </ul>
+    
+    <h3 id="about">Step 2: tell the coach about you</h3>
+    <p>Your first name, what you do in a sentence or two, and any prices or policies you want it to stick to. Every playbook uses this. It never makes up prices or promises you didn't give it. Change it any time under <b>Settings, About you</b>.</p>
+    <div class="tip">The best first step after setup is a two-minute <b>practice call</b>. Claude plays a customer and you see the coach in action.</div>
 
-    <h2 id="playbooks">5. Playbooks (templates)</h2>
-    <p>A playbook tells the coach what kind of call this is: the goal, who the other person usually is, questions to ask, and how to handle common objections. Helping Hands comes with these built in:</p>
+    <h2 id="modes">4. Three ways to start</h2>
+    <div class="cards">
+      <div class="card"><b>Coach me on a call</b>Live suggestions on what to say while you talk, plus notes afterwards.</div>
+      <div class="card"><b>Transcribe &amp; summarize</b>Just a live transcript, then a summary, action items and decisions. Good for meetings.</div>
+      <div class="card"><b>Practice a call</b>Claude plays the other person out loud so you can rehearse with the coach.</div>
+    </div>
+
+    <h2 id="flow">5. Starting a call, step by step</h2>
+    <p>Each start walks you through only what that kind of call needs, one screen at a time:</p>
+    <div class="flow"><span>Pick a playbook</span>→<span>Who it's with</span>→<span>Where the call is</span>→<span>Ready</span>→<span>Live call</span>→<span>Notes</span></div>
+    <ul>
+      <li><b>Pick a playbook</b> tells the coach the goal and how to handle this kind of call. Recently used ones are at the top. (Skipped for transcribe-only.)</li>
+      <li><b>Who it's with</b> is optional. A name and a line about what you know helps the coach and the notes. Tick <b>Remember this person</b> and next time their number fills it in.</li>
+      <li><b>Ready</b> shows everything on one card. Tap <b>Change</b> on any line to fix it, then <b>Start the call</b>.</li>
+    </ul>
+    <p>The <b>Quick start</b> chips on Home jump straight to a playbook you use often.</p>
+
+    <h2 id="audio">6. Where the call audio comes from</h2>
     <table>
-      <tr><td><b>Inbound inquiry or quote</b></td><td>Someone called you. Understand the need and book the next step.</td></tr>
-      <tr><td><b>Outbound sales call</b></td><td>Earn interest fast and set up a longer conversation.</td></tr>
-      <tr><td><b>Discovery call</b></td><td>Learn their situation and decision process.</td></tr>
-      <tr><td><b>Follow-up with an existing customer</b></td><td>Check in and set up the next job, renewal or referral.</td></tr>
-      <tr><td><b>Customer support or complaint</b></td><td>Calm things down and agree on a fix.</td></tr>
-      <tr><td><b>Negotiation</b></td><td>Trade, don't concede.</td></tr>
-      <tr><td><b>Job interview</b></td><td>You're the candidate: answer with short stories.</td></tr>
-      <tr><td><b>General or personal call</b></td><td>Clear, friendly, a concrete next step.</td></tr>
+      <tr><th>Call on your computer (Zoom, Meet, Teams, a web phone, or your phone linked to the PC)</th><td>Choose <b>On this computer</b>. When the browser asks what to share, pick the call's tab or <b>Entire screen</b> and switch <b>Share audio</b> on. Your mic is your side; the shared audio is theirs.</td></tr>
+      <tr><th>Speakerphone or in person</th><td>Choose <b>Speakerphone or in person</b> (on a computer: <b>in the room</b>). One mic hears everyone and the transcript tells the voices apart. Tap <b>Swap you / them</b> if it gets them backwards.</td></tr>
+      <tr><th>Just my side</th><td>Only your voice is transcribed. Type their key lines in the box under the transcript.</td></tr>
     </table>
-    <p>The built-ins can't be edited, but they automatically use what you wrote in <b>About you</b>. To make your own:</p>
-    <ul>
-      <li><b>Duplicate</b> a built-in and edit your copy.</li>
-      <li><b>New with AI:</b> describe the call in a sentence or two, and Claude drafts a playbook for you to review. Anything it doesn't know shows as <i>[fill in]</i>.</li>
-      <li><b>New blank:</b> start from scratch.</li>
-    </ul>
-    <p>Share your playbooks with a coworker under <b>Settings, Share my playbooks</b>. They import the file with <b>Import a file</b>.</p>
+    <div class="warn">Phones don't let any app hear a regular carrier call. For a cell call, put it on speaker next to the device running Helping Hands, or link your phone to your computer (Phone Link on Windows, Continuity on Mac) so the call plays through the computer.</div>
 
-    <h2 id="call">6. Your first call</h2>
-    <p>The left panel sets up each call in three steps, then locks while the call is live.</p>
+    <h2 id="during">7. During the call</h2>
+    <ul>
+      <li>The big card shows a line you could say, a few points, and a heads-up when something matters (a price objection, a buying signal).</li>
+      <li><b>Quiet mode</b> (on by default) only speaks up for questions, objections and key moments. Turn it off for more suggestions.</li>
+      <li><b>Help me now</b> asks for a suggestion right away. The box under it lets you ask Claude something privately ("what's a fair discount?").</li>
+      <li><b>Pop out</b> (Chrome or Edge on a computer) floats the card above your call window.</li>
+      <li>The talk meter shows how much you're talking. Older suggestions are under <b>Earlier suggestions</b>.</li>
+      <li>Tap <b>End</b> when you hang up.</li>
+    </ul>
+
+    <h2 id="after">8. After the call: notes and follow-up</h2>
+    <p>When you end the call, the notes write themselves in a few seconds. The call page has four tabs:</p>
+    <table>
+      <tr><th>Notes</th><td>A title, a short summary, key points, action items (with who and when), decisions, open questions and a follow-up message. Coached calls also get a short "How it went".</td></tr>
+      <tr><th>Transcript</th><td>Everything said, with timestamps. Copy or download it.</td></tr>
+      <tr><th>Follow up</th><td><b>Draft a text</b> writes a short follow-up. Edit it, then copy it or open it in your Messages app. Nothing is sent without you.</td></tr>
+      <tr><th>Calendar</th><td><b>Find details in the call</b> fills in what happened, the name, address and any appointment. Then add it to Google Calendar or download a calendar file.</td></tr>
+    </table>
+    <p>The <b>⋯</b> menu at the top downloads, copies or deletes the call.</p>
+
+    <h2 id="playbooks">9. Playbooks and the template library</h2>
+    <p>A playbook tells the coach what kind of call this is: your goal, who you're usually talking to, questions to ask early, common pushback with your answers, and facts it can use.</p>
+    <p>The <b>Playbooks</b> tab has 33 ready-made templates in seven groups: sales and leads, service businesses, customer care, real estate, job and career, money and deals, and personal calls (bills, insurance, a landlord, a doctor's office). Search them or filter by group. Tap one to preview it, then:</p>
+    <ul>
+      <li><b>Use for a call</b> starts a call with it as is.</li>
+      <li><b>Customize</b> opens a copy in the builder so you can make it yours. Templates themselves never change.</li>
+    </ul>
+    <p>Your own playbooks show under <b>Yours</b>, where you can edit, share or delete them.</p>
+
+    <h2 id="builder">10. Build your own playbook</h2>
+    <p>Tap <b>Build your own playbook</b>. The builder goes one step at a time and you can jump back from the review screen.</p>
     <ol>
-      <li><b>Caller:</b> type their number (optional), name and what you know. Saved callers fill in automatically and get the playbook you used last time.</li>
-      <li><b>Playbook:</b> pick the template for this call.</li>
-      <li><b>Audio:</b> choose where the call is (see below), then tick the consent box and press <b>Lock in &amp; start call</b>.</li>
+      <li><b>Start:</b> describe your calls in a sentence and let Claude draft the whole thing, start from a template, or start blank.</li>
+      <li><b>The basics:</b> a name, the kind of call, and what you want by the end of it (tap an idea chip or write your own).</li>
+      <li><b>Who they are</b> and what wins them over.</li>
+      <li><b>Questions to ask:</b> type your own, tap common ones, or <b>Suggest questions with Claude</b>.</li>
+      <li><b>Pushback and your answers:</b> add what people say, then <b>Write answers with Claude</b> for any you leave blank.</li>
+      <li><b>Facts:</b> prices, hours, guarantees. The coach uses only these, so it won't invent numbers.</li>
+      <li><b>Review</b>, then <b>Save playbook</b> or <b>Save &amp; start a call</b>.</li>
     </ol>
+    <div class="tip">To give your playbooks to a co-worker, use <b>Settings, Share my playbooks</b> and send them the file. They open it with <b>Import a file</b>.</div>
 
-    <h2 id="audio">7. Where the call audio comes from</h2>
-    <table>
-      <tr><th>On this computer</th><td>Zoom, Teams, Google Meet, a web or desktop phone app, or your cell through Windows <b>Phone Link</b>. When the browser asks what to share, pick <b>Entire screen</b> and turn on <b>Also share system audio</b> (for desktop apps), or pick the <b>browser tab</b> with the call and keep <b>Share tab audio</b> on. Wear headphones.</td></tr>
-      <tr><th>Speakerphone or in person</th><td>Put your phone call on speaker next to the device, or use it in a meeting. One mic hears everyone and Helping Hands tells the voices apart. If it mixes up who's who, press <b>Swap You/Them</b>.</td></tr>
-      <tr><th>Practice</th><td>Claude plays a pretend customer out loud. See <a href="#practice">Practice mode</a>.</td></tr>
-      <tr><th>Just my mic</th><td>Only you are transcribed. Type their key lines in the box under the transcript.</td></tr>
-    </table>
-    <div class="tip">Phones don't let any app listen to a regular phone call. On a phone, use <b>Speakerphone or in person</b>, or run Helping Hands on a computer that can hear the call.</div>
+    <h2 id="calls">11. Your calls library</h2>
+    <p>Every call is saved with its notes and transcript under <b>Calls</b>. The search box looks through titles, names, notes and everything said. <b>Weekly report</b> has Claude look across the week's calls for patterns, wins and what to practice.</p>
 
-    <h2 id="during">8. During the call</h2>
-    <ul>
-      <li>Each suggestion has a line to <b>say</b>, up to three <b>talking points</b>, and sometimes a <b>heads-up</b> (an objection, a dodged question, or a buying signal).</li>
-      <li><b>Quiet mode</b> (on by default) keeps it silent unless something matters. Turn it off to get a suggestion every time they finish talking.</li>
-      <li><b>Help me now</b> (or Alt+H on a computer) asks for a suggestion right away.</li>
-      <li><b>Ask Claude privately:</b> type a question, like "how do I answer the contract question?"</li>
-      <li><b>Pop out</b> (Chrome or Edge on a computer) floats the coach card above your call window.</li>
-      <li>The <b>talk meter</b> shows how much you're talking, and a nudge appears if you've talked for over a minute straight.</li>
-    </ul>
-
-    <h2 id="after">9. After the call</h2>
-    <ul>
-      <li><b>Recap:</b> a summary, what they cared about, next steps, coaching notes and a follow-up email.</li>
-      <li><b>Text follow-up</b> (inside the recap): Claude drafts a short text. <b>Open in Messages</b> opens your phone's texting app with it filled in; nothing is sent until you press Send there.</li>
-      <li><b>Wrap up:</b> Claude fills in the outcome, contact details and any appointment. Fix anything, then <b>Add to Google Calendar</b>, <b>Download .ics</b> (Outlook, Apple Calendar), <b>Copy notes</b>, or <b>Save to past calls</b>.</li>
-      <li><b>Past calls</b> keeps your last 40 calls with transcripts and recaps. <b>Weekly report</b> looks for patterns: common objections, what worked, and what to practice.</li>
-    </ul>
-
-    <h2 id="practice">10. Practice mode</h2>
-    <p>Rehearse before real calls. In step 3 choose <b>Practice</b> and pick a pretend customer: a price shopper, a busy decision maker, a skeptic, someone who "needs to think about it", or an upset customer. Wear headphones, start the call, and answer out loud. The coach works just like on a real call, and the recap gives you feedback.</p>
-
-    <h2 id="data">11. Your data and privacy</h2>
+    <h2 id="data">12. Your data and privacy</h2>
     <ul>
       <li>There's no account and no Helping Hands server. Your keys, playbooks, callers and past calls are saved <b>only in this browser on this device</b>.</li>
       <li>During a call, audio goes straight from your device to Deepgram for the transcript, and the transcript and your notes go straight to Anthropic for the coaching. Audio is not saved.</li>
       <li><b>Settings, Your data</b> lets you back up, import, or erase everything. Clearing your browser's site data also erases it.</li>
     </ul>
 
-    <h2 id="cost">12. What it costs</h2>
+    
+    <h2 id="cost">13. What it costs</h2>
     <ul>
       <li><b>Deepgram:</b> about $0.005 per minute per audio stream, so about $0.30 per hour of a two-sided call. The free credit covers a lot of calls.</li>
       <li><b>Claude:</b> usually 1 to 2 cents per suggestion with Opus. A busy 30-minute call is roughly $0.30 to $0.60. Pick Sonnet (about half) or Haiku (much cheaper) under <b>Settings, Claude model</b>.</li>
     </ul>
     <p class="hint">Prices as of December 2026. Check each provider's pricing page.</p>
 
-    <h2 id="law">13. Recording and consent</h2>
+    
+    <h2 id="law">14. Recording and consent</h2>
     <div class="warn">
       <p>Helping Hands doesn't save audio, but it sends live call audio to a transcription service and keeps a transcript, which the law may treat like recording. This isn't legal advice.</p>
       <ul>
@@ -187,18 +199,20 @@
       </ul>
     </div>
 
-    <h2 id="trouble">14. Troubleshooting</h2>
+    
+    <h2 id="trouble">15. Troubleshooting</h2>
     <table>
       <tr><th>"No call audio was shared"</th><td>You shared a window, or the audio switch was off. Start again, pick <b>Entire screen</b> or a tab, and turn audio on.</td></tr>
-      <tr><th>"Deepgram refused the connection"</th><td>The Deepgram key is wrong or out of credit. Fix it in Settings.</td></tr>
+      <tr><th>"Deepgram refused the connection"</th><td>The Deepgram key is wrong or out of credit. Fix it under <b>Settings, Change keys</b>.</td></tr>
       <tr><th>Claude errors about the key or credit</th><td>Check the key in Settings, and your balance under Billing at platform.claude.com.</td></tr>
-      <tr><th>Your words show up as "Them"</th><td>Use headphones. On speakerphone, press <b>Swap You/Them</b>.</td></tr>
+      <tr><th>Your words show up as "Them"</th><td>Use headphones. On speakerphone, press <b>Swap you / them</b>.</td></tr>
       <tr><th>The mic doesn't work</th><td>Allow the microphone when the browser asks. If you said no, click the lock icon in the address bar and allow it.</td></tr>
       <tr><th>Too few suggestions</th><td>Turn off Quiet mode, or press Help me now.</td></tr>
       <tr><th>Pop out does nothing</th><td>Pop out needs Chrome or Edge 116 or newer on a computer.</td></tr>
       <tr><th>My playbooks are gone</th><td>Data is per device and per browser. Restore a backup with <b>Import a file</b>, and avoid private or incognito windows.</td></tr>
     </table>
-    <p style="margin-top:28px"><a class="back" href="./">&larr; Back to the app</a></p>
+    
+    <p style="margin-top:28px"><a href="./">&larr; Back to the app</a></p>
   </main>
 </body>
 </html>

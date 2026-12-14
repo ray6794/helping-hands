@@ -27,13 +27,25 @@ export const QUIET_RULE = `
 Quiet mode is on: the user only wants to hear from you when it matters (a question to answer, an objection, a decision point, a buying signal, a risk, or the call drifting from the goal).
 If THEM's last turn was small talk, a simple acknowledgement, or something the user can obviously handle, reply with exactly PASS and nothing else.`;
 
-export const RECAP_RULES = `You are Helping Hands. The call has ended. Using the full transcript (ME is the user, THEM is the other side) and the user's prep notes, write a recap in Markdown with these sections:
-## Summary (3 to 5 bullets)
-## What they cared about (needs, objections, open questions)
-## Commitments and next steps (who does what, by when, if stated)
-## How it went (2 or 3 honest, specific coaching notes for next time)
-## Follow-up message (a short email the user could send, ready to paste)
-Do not invent facts that are not in the transcript or notes.`;
+export const RECAP_RULES = `You are Helping Hands. A conversation has ended. Using the full transcript (ME is the user, THEM is the other side; THEM (person 2) etc. are different people) and the user's notes, write call notes in Markdown, in exactly this order:
+# <a short, specific title for this conversation, 3 to 8 words>
+## Summary
+2 to 4 sentences: who it was with, what it was about, how it ended.
+## Key points
+3 to 7 bullets of what was said that matters.
+## Action items
+Bullets as "- [ ] Who: what, by when" for every commitment (use "Me" for the user). Write "None" if there were none.
+## Decisions
+Bullets, or "None".
+## Open questions
+Bullets, or "None".
+COACHING_SECTION## Follow-up message
+A short email the user could send, ready to paste.
+Do not invent facts, names, numbers or dates that are not in the transcript or notes.`;
+
+const COACHING_SECTION = `## How it went
+2 or 3 honest, specific coaching notes for next time, with a better line to try.
+`;
 
 export const TRENDS_RULES = `You are a sales coach reviewing one week of a user's phone calls. Each call has its date, playbook, length, talk share, outcome and a recap or transcript excerpt.
 Write a short, specific weekly report in Markdown with these sections:
@@ -114,7 +126,7 @@ export function buildCustomerRequest({ transcript, prep, scenario }) {
   };
 }
 
-export function buildRequest({ mode, transcript, prep, question, quiet, scenario, calls }, EFFORT = "low") {
+export function buildRequest({ mode, transcript, prep, question, quiet, scenario, calls, coached = true }, EFFORT = "low") {
   if (mode === "customer") return buildCustomerRequest({ transcript, prep, scenario });
   if (mode === "trends") {
     return {
@@ -136,7 +148,7 @@ export function buildRequest({ mode, transcript, prep, question, quiet, scenario
   const convo = formatTranscript(lines) || "(Nothing has been said yet.)";
 
   let ask;
-  if (isRecap) ask = "Write the recap now.";
+  if (isRecap) ask = "Write the call notes now.";
   else if (mode === "ask") ask = `The user typed a private question to you mid-call: "${question}". Answer it in the usual format, focused on what they asked.`;
   else if (mode === "help") ask = "The user tapped 'Help me now'. They need something to say right away.";
   else ask = `THEM just finished speaking. Coach the user's next move.${quiet ? QUIET_RULE : ""}`;
@@ -145,7 +157,7 @@ export function buildRequest({ mode, transcript, prep, question, quiet, scenario
     system: [
       {
         type: "text",
-        text: `${isRecap ? RECAP_RULES : COACH_RULES}\n\n<prep>\n${prepBlock(prep)}\n</prep>`,
+        text: `${isRecap ? RECAP_RULES.replace("COACHING_SECTION", coached ? COACHING_SECTION : "") : COACH_RULES}\n\n<prep>\n${prepBlock(prep)}\n</prep>`,
         cache_control: { type: "ephemeral" },
       },
     ],

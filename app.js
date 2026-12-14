@@ -1,848 +1,464 @@
-// Helping Hands (shareable edition): captures both sides of a call, shows a live
-// transcript, and streams coaching from Claude. Everything runs in this
-// browser with the user's own keys; there is no server.
+// Helping Hands · Live Call Coach. Screens and navigation. The call engine is
+// in engine.js, the playbook builder in builder.js, and first-time setup and
+// the tour in onboarding.js. Everything runs in this browser.
 
-import { coach, structured, deepgramSocket, getKeys, saveKeys, forgetKeys, hasKeys, MODELS, DEFAULT_MODEL } from "./direct.js";
+import * as E from "./engine.js";
+import { hasKeys, getKeys, saveKeys, forgetKeys, MODELS, DEFAULT_MODEL, structured } from "./direct.js";
 import { OUTCOME_RULES, OUTCOME_SCHEMA, prepBlock, formatTranscript } from "./prompts.js";
-import { esc, inline, coachHtml } from "./coach-format.js";
-import { initSetup, getPrep, keyterms, selectedPlaybook, settings, saveSetting, setLocked, afterCall, callerPhone, briefInfo, businessProfile } from "./setup.js";
-import { initWizard, openWizard } from "./wizard.js";
+import { esc, inline } from "./coach-format.js";
+import { CATEGORIES, TEMPLATES } from "./templates.js";
+import * as S from "./store.js";
+import { initBuilder, openBuilder, showBuilder } from "./builder.js";
+import { initOnboarding, openOnboarding, openTour } from "./onboarding.js";
 
-// Looks in the main page and, when popped out, in the floating window.
-const $ = (id) => document.getElementById(id) || state.pipWindow?.document.getElementById(id);
+const $ = (id) => document.getElementById(id);
+const IS_PHONE = /Android|iPhone|iPad/i.test(navigator.userAgent);
+const CAN_SHARE = Boolean(navigator.mediaDevices?.getDisplayMedia) && !IS_PHONE;
 
-const state = {
-  live: false,
-  startedAt: 0,
-  lines: [], // { id, who: "me"|"them", text, interim, open, t }
-  sources: [],
-  coachCtrl: null,
-  coachTimer: null,
-  lastCoachText: "",
-  timerHandle: null,
-  pipWindow: null,
-  meSpeaker: 0, // speakerphone mode: which Deepgram voice is you
-  room: false,
-  themVoices: [], // Deepgram voice numbers heard on their side, in order
-};
-
-// ------------------------------------------------------------------ setup --
-
-// Audio choices are remembered between calls. Playbooks, the caller and the
-// call brief live in setup.js.
-function loadAudioSettings() {
-  const set = settings();
-  if (set.themSource) $("them-source").value = set.themSource;
-  if (set.autoCoach != null) $("auto-coach").checked = set.autoCoach;
-  if (set.quiet != null) $("quiet").checked = set.quiet;
-}
-
-function saveAudioSettings() {
-  saveSetting("themSource", $("them-source").value);
-  saveSetting("autoCoach", $("auto-coach").checked);
-  saveSetting("quiet", $("quiet").checked);
-}
-
-function checkStatus() {
-  const k = hasKeys();
-  setPill("pill-claude", k.claude ? "ok" : "bad", k.claude ? "Claude" : "Claude: no key");
-  setPill("pill-deepgram", k.deepgram ? "ok" : "bad", k.deepgram ? "Transcription" : "Transcription: no key");
-  for (const [id, on] of [["ks-anthropic", k.claude], ["ks-deepgram", k.deepgram]]) {
-    $(id).textContent = on ? "saved" : "not set";
-    $(id).className = `keystate ${on ? "ok" : "bad"}`;
-  }
-}
-
-function setPill(id, kind, text) {
-  const el = $(id);
-  el.className = `pill ${kind || ""}`;
-  if (text) el.textContent = text;
-}
-
-async function listDevices() {
-  if (!navigator.mediaDevices?.enumerateDevices) return;
-  const devices = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "audioinput");
-  const fill = (sel, firstLabel) => {
-    const keep = sel.value;
-    sel.innerHTML = "";
-    if (firstLabel) sel.add(new Option(firstLabel, ""));
-    devices.forEach((d, i) => sel.add(new Option(d.label || `Microphone ${i + 1}`, d.deviceId)));
-    if ([...sel.options].some((o) => o.value === keep)) sel.value = keep;
-  };
-  fill($("me-device"), "Default microphone");
-  fill($("them-device"), null);
-}
-
-function toast(msg, ms = 6000) {
+export function toast(msg, ms = 5000) {
   const t = $("toast");
   t.textContent = msg;
   t.hidden = false;
   clearTimeout(toast._h);
   toast._h = setTimeout(() => (t.hidden = true), ms);
 }
+E.hooks.toast = toast;
 
-// ------------------------------------------------------- audio → Deepgram --
+// ================================================================= router
 
-class LiveSource {
-  constructor(who, stream, onEnded) {
-    this.who = who;
-    this.stream = stream;
-    this.onEnded = onEnded;
-    this.stopped = false;
-    this.retries = 0;
-    this.audioOnly = new MediaStream(stream.getAudioTracks());
-    for (const track of stream.getTracks()) track.addEventListener("ended", () => this.onEnded?.());
-    this.connect();
-  }
+const SCREENS = ["home", "new", "live", "call", "playbooks", "builder", "calls", "settings"];
+const FOCUS = new Set(["new", "live", "builder"]);
+const TAB_OF = { home: "home", playbooks: "playbooks", calls: "calls", call: "calls", settings: "settings" };
 
-  // Opens the socket and a fresh recorder. A dropped connection reconnects on
-  // its own, so a network blip doesn't end your coaching mid-call.
-  connect() {
-    const mime = MediaRecorder.isTypeSupported("audio/webm;codecs=opus") ? "audio/webm;codecs=opus" : "";
-    const recorder = new MediaRecorder(this.audioOnly, mime ? { mimeType: mime } : undefined);
-    const ws = deepgramSocket(this.who, keyterms());
-    ws.binaryType = "arraybuffer";
-    this.ws = ws;
-    this.recorder = recorder;
-    const pill = this.who !== "them" ? "pill-me" : "pill-them";
-
-    // Start recording only once the socket is open, so the first chunk
-    // (which carries the WebM header) is never dropped.
-    ws.onopen = () => {
-      this.opened = true;
-      if (this.stopped) return ws.close(); // call ended before the socket opened
-      recorder.start(250);
-      if (this.retries) setPill(pill, "ok", this.who !== "them" ? "Mic on" : "Call audio on");
-    };
-    recorder.ondataavailable = (e) => {
-      if (e.data.size > 0 && ws.readyState === WebSocket.OPEN) ws.send(e.data);
-    };
-    ws.onmessage = (e) => {
-      this.retries = 0;
-      const msg = JSON.parse(e.data);
-      if (msg.type === "Helping HandsError") this.fatal = true;
-      handleDeepgram(this.who, msg);
-    };
-    ws.onclose = () => {
-      try { if (recorder.state !== "inactive") recorder.stop(); } catch {}
-      if (this.stopped || !state.live || this.fatal) return;
-      if (!this.opened) {
-        // Never connected at all: almost always a wrong Deepgram key.
-        setPill(pill, "bad", "Transcription refused");
-        toast("Deepgram refused the connection. Check your Deepgram key in Settings (and that the account has credit), then start again.", 12000);
-        return;
-      }
-      this.retries++;
-      if (this.retries > 6) {
-        setPill(pill, "bad", this.who !== "them" ? "Mic lost" : "Call audio lost");
-        toast("Lost the transcription connection. Check your internet, then press End call and Start again.", 10000);
-        return;
-      }
-      setPill(pill, "busy", "Reconnecting...");
-      setTimeout(() => this.connect(), Math.min(500 * 2 ** this.retries, 8000));
-    };
-  }
-
-  stop() {
-    this.stopped = true;
-    try { if (this.recorder.state !== "inactive") this.recorder.stop(); } catch {}
-    try { this.ws.close(); } catch {}
-    for (const t of this.stream.getTracks()) t.stop();
-  }
+export function go(hash) {
+  if (location.hash === hash) route();
+  else location.hash = hash;
 }
 
-async function getMicStream() {
-  const deviceId = $("me-device").value;
-  return navigator.mediaDevices.getUserMedia({
-    audio: {
-      deviceId: deviceId ? { exact: deviceId } : undefined,
-      echoCancellation: true,
-      noiseSuppression: true,
-      autoGainControl: true,
-    },
-  });
+function route() {
+  const [name, arg] = (location.hash.slice(1) || "home").split("/");
+  if (E.state.live && name !== "live") {
+    history.replaceState(null, "", "#live");
+    toast("You're on a call. Press End when you're done.", 3000);
+    return show("live");
+  }
+  if (!E.state.live && name === "live") return go("#home");
+  if (name === "onboard") {
+    openOnboarding();
+    history.replaceState(null, "", "#home");
+    return show("home");
+  }
+  if (!SCREENS.includes(name)) return go("#home");
+  show(name, arg ? decodeURIComponent(arg) : "");
 }
 
-async function getThemStream() {
-  const mode = $("them-source").value;
-  if (mode === "none" || mode === "room" || mode === "practice") return null;
-  if (mode === "device") {
-    const deviceId = $("them-device").value;
-    return navigator.mediaDevices.getUserMedia({
-      audio: { deviceId: deviceId ? { exact: deviceId } : undefined, echoCancellation: false, noiseSuppression: false, autoGainControl: false },
-    });
-  }
-  const stream = await navigator.mediaDevices.getDisplayMedia({
-    video: true, // Chrome requires video to share; we only use the audio.
-    audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, suppressLocalAudioPlayback: false },
-    systemAudio: "include",
-    selfBrowserSurface: "exclude",
-    surfaceSwitching: "include",
-  });
-  if (stream.getAudioTracks().length === 0) {
-    stream.getTracks().forEach((t) => t.stop());
-    throw new Error('No call audio was shared. Start again and turn on "Share system audio" (whole screen) or "Share tab audio" (a tab).');
-  }
-  return stream;
+function show(name, arg) {
+  for (const s of SCREENS) $(`s-${s}`).hidden = s !== name;
+  document.body.classList.toggle("focus", FOCUS.has(name));
+  document.body.classList.toggle("on-live", name === "live");
+  for (const a of document.querySelectorAll(".nav-item")) a.classList.toggle("on", a.dataset.tab === TAB_OF[name]);
+  if (name !== "live") window.scrollTo(0, 0);
+  ({ home: renderHome, new: renderFlow, call: () => openCall(arg), playbooks: renderPlaybooks, builder: showBuilder, calls: renderCalls, settings: renderSettings, live: () => {} })[name]?.();
 }
 
-// --------------------------------------------------------- transcript ----
+// =================================================================== home
 
-function openLine(who) {
-  for (let i = state.lines.length - 1; i >= 0; i--) {
-    const l = state.lines[i];
-    if (l.who === who && l.open) return l;
-  }
-  const line = { id: crypto.randomUUID(), who, text: "", interim: "", open: true, t: Date.now() };
-  state.lines.push(line);
-  return line;
+function renderHome() {
+  const name = S.settings().myName;
+  const h = new Date().getHours();
+  $("home-hello").textContent = `${h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening"}${name ? `, ${name}` : ""}`;
+  const k = hasKeys();
+  $("home-setup").hidden = k.claude && k.deepgram;
+  const recent = S.recentPlaybooks();
+  $("home-recent-pb-wrap").hidden = !recent.length;
+  $("home-recent-pb").innerHTML = recent.map((p) => `<button class="chip" data-pb="${esc(p.id)}">${esc(p.name)}</button>`).join("");
+  const calls = S.readCalls().slice(0, 3);
+  $("home-calls").innerHTML = calls.length ? calls.map(callItem).join("") : `<div class="empty">Your calls and their notes will show up here.</div>`;
+  $("home-tour").hidden = Boolean(S.settings().tourDismissed);
+  checkWeekly();
 }
 
-function closeLine(who, _switching) {
-  const line = state.lines.findLast((l) => l.who === who && l.open);
-  if (!line) return;
-  if (line.interim) {
-    line.text = `${line.text} ${line.interim}`.trim();
-    line.interim = "";
-  }
-  line.open = false;
-  if (!line.text) state.lines.splice(state.lines.indexOf(line), 1);
-  renderTranscript();
-  if (who === "them") pushPhone({ them: line.text });
-  if (who === "them" && line.text.split(/\s+/).length >= 3) scheduleAutoCoach();
-  if (who === "me" && state.practice) schedulePracticeReply();
+function callItem(c) {
+  const icon = c.mode === "notes" ? "✎" : c.source === "practice" ? "▶" : "✦";
+  const title = c.title || c.name || c.playbook || "Call";
+  const when = new Date(c.at).toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  const bits = [when, `${Math.max(1, Math.round(c.secs / 60))} min`, c.mode === "notes" ? "Notes" : c.playbook].filter(Boolean).join(" · ");
+  return `<button class="list-item" data-call="${esc(c.id)}"><span class="li-icon">${icon}</span><span class="li-main"><b>${esc(title)}</b><small>${esc(bits)}</small></span><span>›</span></button>`;
 }
 
-// ------------------------------------------------------------- practice --
-// Claude plays a customer: its lines are spoken aloud and added as "Them",
-// you answer by voice, and the normal coaching runs on top.
+// ============================================================ new call flow
 
-const SCENARIOS = {
-  price: "A potential customer who already has a cheaper quote from someone else and keeps steering back to price. Wants to know why they should pay more. Will ask what's included and whether there are hidden fees.",
-  busy: "A busy decision maker squeezed between meetings. Gives short answers, interrupts long explanations, and wants the bottom line: what it costs, how long it takes, what they need to do.",
-  skeptic: "A skeptical person who was burned by a similar business or salesperson before. Asks for proof, references and guarantees, and wants everything in writing.",
-  think: "A friendly, chatty person who likes the idea but avoids committing. Says they need to think about it or talk to their partner. Needs help finding a small next step.",
-  angry: "An upset customer calling about something that went wrong. Interrupts, wants to be heard first, and wants to know exactly how and when it will be fixed.",
+const STEPS = {
+  coach: ["playbook", "who", "where", "ready"],
+  notes: ["who", "where", "ready"],
+  practice: ["playbook", "where", "ready"],
 };
+const STEP_NAMES = { playbook: "Pick a playbook", who: "Who it's with", where: "Where the call is", ready: "Ready" };
+let flow = null;
+let pickCat = "all";
 
-function schedulePracticeReply() {
-  clearTimeout(state.practiceTimer);
-  state.practiceTimer = setTimeout(practiceTurn, 1500);
-}
-
-async function practiceTurn() {
-  if (!state.practice || !state.live || state.customerBusy) return;
-  state.customerBusy = true;
-  try {
-    const scenario = SCENARIOS[$("practice-scenario").value] || SCENARIOS.price;
-    let text = await streamFromServer(
-      { mode: "customer", scenario, prep: getPrep(), transcript: transcriptForApi() },
-      () => {},
-      "customerCtrl"
-    );
-    const ended = /\[END\]/.test(text);
-    text = text.replace(/\[END\]/g, "").trim();
-    if (!text) return;
-    await speak(text);
-    addManualLine("them", text);
-    if (ended) {
-      setCoachState("Practice call finished. Press End call, then Recap for feedback.");
-      state.practice = false;
-    }
-  } catch (err) {
-    if (err.name !== "AbortError") toast(err.message, 8000);
-  } finally {
-    state.customerBusy = false;
-  }
-}
-
-// Reads the customer's line aloud. While it plays, your mic's transcript is
-// ignored so the speakers aren't mistaken for you.
-function speak(text) {
-  return new Promise((resolve) => {
-    if (!("speechSynthesis" in window)) return resolve();
-    const u = new SpeechSynthesisUtterance(text);
-    const voices = speechSynthesis.getVoices().filter((v) => v.lang?.startsWith("en"));
-    u.voice = voices.find((v) => /natural|online/i.test(v.name)) || voices[0] || null;
-    u.rate = 1.02;
-    state.speaking = true;
-    const done = () => {
-      setTimeout(() => (state.speaking = false), 400);
-      resolve();
-    };
-    u.onend = done;
-    u.onerror = done;
-    setTimeout(done, 3000 + text.split(/\s+/).length * 450); // in case the browser never reports the end
-    speechSynthesis.cancel();
-    speechSynthesis.speak(u);
-  });
-}
-
-function handleDeepgram(who, msg) {
-  if (state.speaking && who === "me" && msg.type === "Results") return;
-  if (state.practice && who === "me" && msg.type === "Results" && msg.channel?.alternatives?.[0]?.transcript) clearTimeout(state.practiceTimer);
-  if (msg.type === "Helping HandsError") {
-    toast(msg.message, 10000);
-    setPill(who !== "them" ? "pill-me" : "pill-them", "bad");
-    return;
-  }
-  if (who === "room") return handleRoom(msg);
-  if (msg.type === "UtteranceEnd") {
-    closeLine(who);
-    return;
-  }
-  if (msg.type !== "Results") return;
-  const text = msg.channel?.alternatives?.[0]?.transcript || "";
-  if (!text && !msg.speech_final) return;
-
-  if (who === "them" && text) cancelAutoCoach(); // they're still talking
-  if (who === "them" && msg.is_final) {
-    const spk = dominantSpeaker(msg.channel?.alternatives?.[0]?.words);
-    if (spk != null) {
-      if (!state.themVoices.includes(spk)) state.themVoices.push(spk);
-      const open = state.lines.findLast((l) => l.open && l.who === "them");
-      if (open && open.spk != null && open.spk !== spk && open.text) closeLine("them", true);
-      openLine("them").spk = spk;
-    }
-  }
-  const line = openLine(who);
-  line.updated = Date.now();
-  if (msg.is_final) {
-    line.text = `${line.text} ${text}`.trim();
-    line.interim = "";
-  } else {
-    line.interim = text;
-  }
-  renderTranscript();
-  if (msg.speech_final) closeLine(who);
-}
-
-function dominantSpeaker(words) {
-  if (!words?.length || words[0].speaker == null) return null;
-  const n = {};
-  for (const w of words) n[w.speaker] = (n[w.speaker] || 0) + 1;
-  return Number(Object.entries(n).sort((a, b) => b[1] - a[1])[0][0]);
-}
-
-// With more than one voice on their side (a board call), number them.
-function themLabel(l) {
-  if (l.who !== "them" || state.room || state.themVoices.length < 2 || l.spk == null) return "";
-  return `Them ${state.themVoices.indexOf(l.spk) + 1}`;
-}
-
-// Speakerphone mode: one mic hears both people. Deepgram labels each word with
-// a voice number; voice state.meSpeaker is you, any other voice is them.
-function roomWho(spk) {
-  return spk === state.meSpeaker ? "me" : "them";
-}
-
-function handleRoom(msg) {
-  if (msg.type === "UtteranceEnd") {
-    closeLine("me");
-    closeLine("them");
-    return;
-  }
-  if (msg.type !== "Results") return;
-  const alt = msg.channel?.alternatives?.[0];
-  if (!alt) return;
-  if (!msg.is_final) {
-    if (!alt.transcript) return;
-    const spk = alt.words?.at(-1)?.speaker ?? 0;
-    const line = openLine(roomWho(spk));
-    line.spk = spk;
-    line.updated = Date.now();
-    line.interim = alt.transcript;
-    if (line.who === "them") cancelAutoCoach();
-    renderTranscript();
-    return;
-  }
-  // Group final words into runs by voice.
-  for (const l of state.lines) if (l.open) l.interim = "";
-  let run = null;
-  const flush = () => {
-    if (!run) return;
-    const who = roomWho(run.spk);
-    closeLine(who === "me" ? "them" : "me", true); // the other person stopped
-    const line = openLine(who);
-    line.spk = run.spk;
-    line.updated = Date.now();
-    line.text = `${line.text} ${run.words.join(" ")}`.trim();
+function startFlow(mode, playbookId) {
+  const set = S.settings();
+  flow = {
+    mode,
+    steps: STEPS[mode].filter((s) => !(s === "playbook" && playbookId)),
+    i: 0,
+    playbookId: playbookId || "",
+    who: { phone: "", name: "", company: "", notes: "", remember: true },
+    source: mode === "practice" ? "practice" : set.lastSource && set.lastSource !== "practice" ? set.lastSource : CAN_SHARE ? "share" : "room",
+    scenario: "price",
   };
-  for (const w of alt.words || []) {
-    const spk = w.speaker ?? 0;
-    if (!run || run.spk !== spk) {
-      flush();
-      run = { spk, words: [] };
-    }
-    run.words.push(w.punctuated_word || w.word);
-  }
-  flush();
-  renderTranscript();
-  if (msg.speech_final) {
-    closeLine("me");
-    closeLine("them");
+  if (flow.source === "share" && !CAN_SHARE) flow.source = "room";
+  for (const id of ["who-phone", "who-name", "who-company", "who-notes"]) $(id).value = "";
+  $("who-remember").checked = true;
+  $("opt-consent").checked = false;
+  $("opt-quiet").checked = set.quiet !== false;
+  $("opt-auto").checked = set.autoCoach !== false;
+  go("#new");
+}
+
+function renderFlow() {
+  if (!flow) return go("#home");
+  const step = flow.steps[flow.i];
+  const n = flow.steps.length;
+  $("flow-count").textContent = `Step ${flow.i + 1} of ${n}`;
+  $("flow-name").textContent = flow.mode === "notes" && step === "who" ? "What's this about" : STEP_NAMES[step];
+  $("flow-bar").style.width = `${((flow.i + 1) / n) * 100}%`;
+  for (const el of document.querySelectorAll("#s-new .fstep")) el.hidden = el.dataset.f !== step;
+  $("flow-skip").hidden = step !== "who";
+  $("flow-next").textContent = step === "ready" ? (flow.mode === "notes" ? "Start transcribing" : "Start the call") : "Next";
+  $("flow-next").hidden = step === "playbook";
+  if (step === "playbook") renderPicker();
+  if (step === "who") renderWho();
+  if (step === "where") renderWhere();
+  if (step === "ready") renderReady();
+}
+
+function flowNext() {
+  const step = flow.steps[flow.i];
+  if (step === "who") readWho();
+  if (step === "ready") return beginCall();
+  if (flow.i < flow.steps.length - 1) {
+    flow.i++;
+    renderFlow();
+    window.scrollTo(0, 0);
   }
 }
 
-function swapSpeakers() {
-  state.meSpeaker = state.meSpeaker === 0 ? 1 : 0;
-  for (const l of state.lines) if (l.spk != null) l.who = roomWho(l.spk);
-  renderTranscript();
-  toast("Swapped. Lines marked You and Them are flipped.", 2500);
+function flowBack() {
+  if (flow.steps[flow.i] === "who") readWho();
+  if (flow.i === 0) return go("#home");
+  flow.i--;
+  renderFlow();
 }
 
-function addManualLine(who, text) {
-  closeLine(who);
-  state.lines.push({ id: crypto.randomUUID(), who, text, interim: "", open: false, t: Date.now() });
-  renderTranscript();
-  if (who === "them") {
-    pushPhone({ them: text });
-    scheduleAutoCoach(true);
+// ---- step: playbook
+function playbookCard(p) {
+  const cat = p.template ? CATEGORIES.find((c) => c.id === p.cat)?.name : "Yours";
+  return `<button class="pb ${p.template ? "" : "mine"}" data-pick="${esc(p.id)}"><span class="pb-cat">${esc(cat || "")}</span><b>${esc(p.name)}</b><small>${esc(p.goal || "")}</small></button>`;
+}
+
+function filterPlaybooks(q, cat) {
+  q = q.trim().toLowerCase();
+  const match = (p) => !q || `${p.name} ${p.goal} ${p.who || ""}`.toLowerCase().includes(q);
+  const mine = S.myPlaybooks().filter((p) => match(p) && (cat === "all" || cat === "mine"));
+  const lib = TEMPLATES.filter((p) => match(p) && (cat === "all" || cat === p.cat));
+  return { mine, lib };
+}
+
+function catChips(el, current, withMine) {
+  const cats = [{ id: "all", name: "All" }, ...(withMine && S.myPlaybooks().length ? [{ id: "mine", name: "Yours" }] : []), ...CATEGORIES];
+  el.innerHTML = cats.map((c) => `<button class="chip ${c.id === current ? "on" : ""}" data-cat="${c.id}">${c.icon ? `${c.icon} ` : ""}${esc(c.name)}</button>`).join("");
+}
+
+function renderPicker() {
+  catChips($("pick-cats"), pickCat, true);
+  const { mine, lib } = filterPlaybooks($("pick-search").value, pickCat);
+  const recent = !$("pick-search").value && pickCat === "all" ? S.recentPlaybooks().slice(0, 3) : [];
+  let html = "";
+  if (recent.length) html += `<div class="group-title">Recently used</div><div class="cards">${recent.map(playbookCard).join("")}</div>`;
+  if (mine.length) html += `<div class="group-title">Yours</div><div class="cards">${mine.map(playbookCard).join("")}</div>`;
+  for (const c of CATEGORIES) {
+    const items = lib.filter((p) => p.cat === c.id);
+    if (items.length) html += `<div class="group-title">${c.icon} ${esc(c.name)}</div><div class="cards">${items.map(playbookCard).join("")}</div>`;
   }
+  $("pick-list").innerHTML = html || `<div class="empty">No playbooks match. Try another word, or build your own.</div>`;
 }
 
-function renderTranscript() {
-  const box = $("transcript");
-  const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
-  box.innerHTML = state.lines
-    .map((l) => {
-      const label = l.who === "me" ? "You" : themLabel(l) || "Them";
-      const interim = l.interim ? ` <span class="interim">${esc(l.interim)}</span>` : "";
-      return `<div class="line ${l.who}"><span class="who">${label}</span><span class="text">${esc(l.text)}${interim}</span></div>`;
-    })
+// ---- step: who
+function renderWho() {
+  const notes = flow.mode === "notes";
+  $("who-title").textContent = notes ? "What's this conversation?" : "Who's it with?";
+  $("who-notes-label").firstChild.textContent = notes ? "What it's about (helps the notes) " : "What you already know ";
+  $("who-phone").value = flow.who.phone;
+  $("who-name").value = flow.who.name;
+  $("who-company").value = flow.who.company;
+  $("who-notes").value = flow.who.notes;
+  $("who-remember").checked = flow.who.remember;
+  const people = S.contacts().slice(0, 6);
+  $("who-recent").innerHTML = people.map((c) => `<button class="chip" data-person="${esc(c.phone)}">${esc(c.name || S.prettyPhone(c.phone))}</button>`).join("");
+  showMatch();
+}
+
+function readWho() {
+  flow.who = { phone: $("who-phone").value.trim(), name: $("who-name").value.trim(), company: $("who-company").value.trim(), notes: $("who-notes").value.trim(), remember: $("who-remember").checked };
+}
+
+function showMatch() {
+  const c = S.findContact($("who-phone").value);
+  const el = $("who-match");
+  if (!c) return (el.hidden = true);
+  const pb = S.findPlaybook(c.playbook);
+  el.hidden = false;
+  el.innerHTML = `<b>${esc(c.name || "Saved person")}</b> is saved.${pb && flow.mode === "coach" ? ` Last time you used <b>${esc(pb.name)}</b>.` : ""}`;
+}
+
+function fillPerson(phone) {
+  const c = S.findContact(phone);
+  if (!c) return;
+  $("who-phone").value = S.prettyPhone(c.phone);
+  $("who-name").value = c.name || "";
+  $("who-company").value = c.property || "";
+  if (!$("who-notes").value) $("who-notes").value = c.notes || "";
+  showMatch();
+}
+
+// ---- step: where
+const SOURCES = [
+  { v: "share", t: "On this computer", d: "Zoom, Teams, Meet, a web or desktop phone, or your cell through Windows Phone Link. You'll share your screen or a tab with audio.", when: () => CAN_SHARE },
+  { v: "room", t: IS_PHONE ? "Speakerphone or in person" : "Speakerphone or in the room", d: "A call on speaker, or a meeting. This device's mic hears everyone and tells the voices apart." },
+  { v: "none", t: "Just my side", d: "Only your voice is transcribed. You can type their key lines.", when: (m) => m !== "notes" },
+  { v: "device", t: "Audio device (advanced)", d: "A loopback or virtual cable carries their side.", when: () => !IS_PHONE },
+  { v: "practice", t: "Practice", d: "Claude plays the other person out loud. Wear headphones.", when: (m) => m === "practice" },
+];
+
+function renderWhere() {
+  const list = SOURCES.filter((s) => (flow.mode === "practice" ? s.v === "practice" : s.v !== "practice") && (!s.when || s.when(flow.mode)));
+  if (!list.some((s) => s.v === flow.source)) flow.source = list[0].v;
+  $("where-sub").textContent = flow.mode === "practice" ? "Pick who Claude should play." : "So Helping Hands knows how to listen.";
+  $("where-list").innerHTML = list
+    .map((s, i) => `<label class="choice ${s.v === flow.source ? "on" : ""}"><input type="radio" name="src" value="${s.v}" ${s.v === flow.source ? "checked" : ""}/><span><b>${s.t}${i === 0 && list.length > 1 ? `<span class="badge">Recommended</span>` : ""}</b><small>${s.d}</small></span></label>`)
     .join("");
-  if (atBottom) box.scrollTop = box.scrollHeight;
+  $("scenario-row").hidden = flow.source !== "practice";
+  $("scenario").value = flow.scenario;
+  $("them-device-row").hidden = flow.source !== "device";
+  fillMics();
 }
 
-function transcriptForApi() {
-  return state.lines
-    .map((l) => ({ who: l.who, label: themLabel(l).replace("Them ", "person ") || undefined, text: `${l.text} ${l.interim}`.trim() }))
-    .filter((l) => l.text);
+async function fillMics() {
+  const mics = await E.listMics().catch(() => []);
+  for (const [sel, first] of [[$("me-device"), "Default microphone"], [$("them-device"), null]]) {
+    const keep = sel.value;
+    sel.innerHTML = "";
+    if (first) sel.add(new Option(first, ""));
+    mics.forEach((d, i) => sel.add(new Option(d.label || `Microphone ${i + 1}`, d.deviceId)));
+    if ([...sel.options].some((o) => o.value === keep)) sel.value = keep;
+  }
 }
 
-function transcriptAsText() {
-  return state.lines
-    .filter((l) => l.text)
-    .map((l) => `[${new Date(l.t).toLocaleTimeString()}] ${l.who === "me" ? "Me" : themLabel(l) || "Them"}: ${l.text}`)
-    .join("\n");
+// ---- step: ready
+function renderReady() {
+  const pb = S.findPlaybook(flow.playbookId);
+  const src = SOURCES.find((s) => s.v === flow.source);
+  const w = flow.who;
+  const edit = (step) => (flow.steps.includes(step) ? `<a data-edit="${step}">Change</a>` : "");
+  const rows = [
+    ["Mode", flow.mode === "notes" ? "Transcribe &amp; summarize" : flow.mode === "practice" ? "Practice" : "Live coaching", ""],
+    pb && ["Playbook", esc(pb.name), edit("playbook")],
+    flow.mode !== "practice" && ["With", esc([w.name, w.company, w.phone].filter(Boolean).join(" · ") || "Not set"), edit("who")],
+    ["Audio", esc(flow.source === "practice" ? $("scenario").selectedOptions[0]?.textContent || "Practice" : src?.t || ""), edit("where")],
+  ].filter(Boolean);
+  $("ready-summary").innerHTML = rows.map(([k, v, e]) => `<div class="sum-row"><span>${k}</span><div>${v}</div>${e}</div>`).join("");
+  const tips = {
+    share: ["When the browser asks what to share, pick <b>Entire screen</b> and turn on <b>Also share system audio</b>, or pick the <b>tab</b> with the call and keep <b>Share tab audio</b> on.", "Wear headphones so your mic only hears you."],
+    room: ["Put the call on speaker near this device, or place it between you in a meeting.", "If it mixes up who's who, tap <b>Swap you / them</b>."],
+    none: ["Only your voice is transcribed. Type their key lines in the box under the transcript."],
+    device: ["Pick the device that carries their audio under Microphone on the previous step."],
+    practice: ["Wear headphones. Claude speaks first; answer out loud.", "End the call when you've reached a next step, then read your notes for feedback."],
+  }[flow.source] || [];
+  $("ready-tips").innerHTML = `<b>Tips</b><ul>${tips.map((t) => `<li>${t}</li>`).join("")}</ul>`;
+  $("coach-toggles").hidden = flow.mode === "notes";
 }
 
-// -------------------------------------------------------------- coaching --
-
-function scheduleAutoCoach(immediate = false) {
-  if (!$("auto-coach").checked) return;
-  cancelAutoCoach();
-  state.heardAt = performance.now(); // when their turn was heard as finished
-  state.coachTimer = setTimeout(() => requestCoach("auto"), immediate ? 0 : 500);
-}
-
-function cancelAutoCoach() {
-  clearTimeout(state.coachTimer);
-  state.coachTimer = null;
-}
-
-async function streamFromServer(body, onText, slot = "coachCtrl") {
-  state[slot]?.abort();
-  const ctrl = new AbortController();
-  state[slot] = ctrl;
-  const text = await coach(body, onText, ctrl.signal);
-  if (state[slot] === ctrl) state[slot] = null;
-  return text;
-}
-
-async function requestCoach(mode, question) {
-  cancelAutoCoach();
-  if (mode !== "ask" && transcriptForApi().length === 0) {
-    setCoachState("Waiting for the conversation to start");
+async function beginCall() {
+  if (!$("opt-consent").checked) {
+    toast("Please tick the consent box first. Transcribing a call without permission is illegal in some places.");
+    $("opt-consent").focus();
     return;
   }
-  const quiet = mode === "auto" && $("quiet").checked;
-  setCoachState(mode === "auto" ? "Thinking about your reply..." : "Thinking...", "busy");
-  const body = { mode, question, quiet, prep: getPrep(), transcript: transcriptForApi() };
-  // Speed readout: from the end of their turn (or your tap) to Claude's first words.
-  const t0 = mode === "auto" && state.heardAt ? state.heardAt : performance.now();
-  let firstAt = 0;
-  // In quiet mode Claude answers PASS when nothing needs saying; the last
-  // suggestion then stays on screen instead of being replaced.
-  const isPass = (t) => "PASS".startsWith(t.trim().toUpperCase()) || t.trim().toUpperCase() === "PASS";
-  let archived = false;
-  try {
-    const text = await streamFromServer(body, (t) => {
-      if (quiet && isPass(t)) return;
-      if (!firstAt) firstAt = performance.now();
-      if (!archived) {
-        archiveCoach();
-        archived = true;
-      }
-      renderCoach(t, question);
-    });
-    if (quiet && isPass(text)) {
-      setCoachState("Listening");
-      return;
-    }
-    state.lastCoachText = text;
-    const secs = (ms) => (ms / 1000).toFixed(1);
-    const speed = "";
-    setCoachState(`${mode === "ask" ? "Answer" : "Suggestion"}${speed}`, "ok");
-    if (firstAt) (state.speeds ||= []).push(firstAt - t0);
-  } catch (err) {
-    if (err.name === "AbortError") return;
-    setCoachState("Error", "bad");
-    toast(err.message, 10000);
-  }
-}
-
-function setCoachState(text, kind = "") {
-  pushPhone({ state: text, kind });
-  for (const doc of docs()) {
-    const el = doc.getElementById("coach-state");
-    if (el) {
-      el.textContent = text;
-      el.className = `coach-state ${kind}`;
-    }
-  }
-}
-
-
-
-// The shareable edition has no phone view; kept as a no-op hook.
-function pushPhone() {}
-
-function renderCoach(text, question) {
-  pushPhone({ text, question: question || "" });
-  for (const doc of docs()) {
-    const body = doc.getElementById("coach-body");
-    if (body) body.innerHTML = coachHtml(text, question);
-  }
-}
-
-function archiveCoach() {
-  if (!state.lastCoachText) return;
-  const item = document.createElement("div");
-  item.className = "history-item";
-  item.innerHTML = coachHtml(state.lastCoachText);
-  $("history").prepend(item);
-  while ($("history").children.length > 12) $("history").lastChild.remove();
-  state.lastCoachText = "";
-}
-
-// ----------------------------------------------------------- call control --
-
-async function startCall() {
-  if (!$("consent").checked) {
-    toast("Please confirm the consent box first. Transcribing a call without permission is illegal in some places.");
-    $("consent").focus();
-    return;
-  }
-  saveAudioSettings();
   const k = hasKeys();
   if (!k.claude || !k.deepgram) {
-    toast("Add your Anthropic and Deepgram keys first. Opening Settings.", 5000);
-    $("settings-dialog").showModal();
-    return;
+    toast("Connect your Claude and Deepgram keys first.");
+    return openOnboarding(1);
   }
-  $("btn-start").disabled = true;
-  if (state.lines.length) resetCall(); // the last call is already saved under Past calls
-  try {
-    const mic = await getMicStream();
-    let them = null;
-    try {
-      them = await getThemStream();
-    } catch (err) {
-      mic.getTracks().forEach((t) => t.stop());
-      throw err;
-    }
-    await listDevices(); // labels are visible once permission is granted
-
-    state.room = $("them-source").value === "room";
-    state.themVoices = [];
-    state.practice = $("them-source").value === "practice";
-    $("btn-swap").hidden = !state.room;
-    state.sources = [new LiveSource(state.room ? "room" : "me", mic, () => setPill("pill-me", "bad", "Mic stopped"))];
-    setPill("pill-me", "ok", "Mic on");
-    if (state.practice) {
-      setPill("pill-them", "ok", "Practice customer");
-      setTimeout(practiceTurn, 1500); // the customer opens the call
-    } else if (state.room) {
-      setPill("pill-them", "ok", "Speakerphone");
-    } else if (them) {
-      state.sources.push(new LiveSource("them", them, () => setPill("pill-them", "bad", "Call audio stopped")));
-      setPill("pill-them", "ok", "Call audio on");
-    } else {
-      setPill("pill-them", "", "Typing their side");
-    }
-
-    state.live = true;
-  state.speeds = [];
-    state.startedAt = Date.now();
-    state.timerHandle = setInterval(tick, 1000);
-    setLocked(true, $("pill-them").textContent);
-    $("btn-stop").hidden = false;
-    setStage("live");
-    setCoachState("Listening");
-    renderCoach("Listening. Suggestions appear here when they finish talking, or press Help me now.");
-  } catch (err) {
-    const msg = err.name === "NotAllowedError" ? "Permission was denied. Allow the microphone and screen share, then try again." : err.message;
-    toast(msg, 10000);
-  } finally {
-    $("btn-start").disabled = false;
-  }
-}
-
-function stopCall() {
-  state.live = false;
-  state.practice = false;
-  clearTimeout(state.practiceTimer);
-  state.customerCtrl?.abort();
-  if ("speechSynthesis" in window) speechSynthesis.cancel();
-  cancelAutoCoach();
-  state.sources.forEach((s) => s.stop());
-  state.sources = [];
-  state.lines.forEach((l) => l.open && closeLine(l.who));
-  clearInterval(state.timerHandle);
-  setPill("pill-me", "", "Mic off");
-  setPill("pill-them", "", "Call audio off");
-  setLocked(false);
-  afterCall();
-  $("btn-stop").hidden = true;
-  setCoachState("Call ended");
-  const mins = Math.max(1, Math.round((Date.now() - state.startedAt) / 60000));
-  const { me, them, mePct } = talkStats();
-  $("after-sub").textContent = me + them ? `${mins} min · you talked ${mePct}% of the time` : `${mins} min · nothing was transcribed`;
-  setStage(state.lines.some((l) => l.text) ? "ended" : "idle");
-  saveCall();
-}
-
-// Which screen the app is on: setting up, on a call, or after a call. Phones
-// show one stage at a time; computers show everything side by side.
-function setStage(name) {
-  document.body.classList.remove("idle", "live", "ended");
-  document.body.classList.add(name);
-  window.scrollTo({ top: 0, behavior: "smooth" });
-}
-
-function resetCall() {
-  state.lines = [];
-  state.themVoices = [];
-  state.lastCoachText = "";
-  renderTranscript();
-  $("history").innerHTML = "";
-  $("timer").textContent = "00:00";
-  for (const doc of docs()) {
-    const t = doc.getElementById("talk");
-    if (t) t.hidden = true;
-    const n = doc.getElementById("nudge");
-    if (n) n.hidden = true;
-  }
-  $("coach-body").innerHTML = state.emptyCoach || "";
-  setCoachState("Ready");
-}
-
-function newCall() {
-  resetCall();
-  setStage("idle");
-}
-
-// ------------------------------------------------------------ past calls --
-const CALLS_KEY = "helpinghand.calls.v1";
-
-function readCalls() {
-  try {
-    return JSON.parse(localStorage.getItem(CALLS_KEY) || "[]");
-  } catch {
-    return [];
-  }
-}
-
-function writeCalls(calls) {
-  for (;;) {
-    try {
-      localStorage.setItem(CALLS_KEY, JSON.stringify(calls));
-      return;
-    } catch {
-      if (!calls.length) return;
-      calls.pop(); // storage full: drop the oldest
-    }
-  }
-}
-
-function saveCall() {
-  const lines = state.lines.filter((l) => l.text).map(({ who, text, t }) => ({ who, text, t }));
-  if (!lines.length) return;
-  state.callId = crypto.randomUUID();
-  const calls = readCalls();
-  calls.unshift({
-    id: state.callId,
-    at: state.startedAt,
-    secs: Math.round((Date.now() - state.startedAt) / 1000),
-    profile: [selectedPlaybook()?.name, getPrep().notes.match(/Talking to: (.*)/)?.[1]].filter(Boolean).join(" · "),
-    goal: selectedPlaybook()?.goal || "",
-    talk: talkStats().mePct,
-    phone: callerPhone(),
-    playbook: selectedPlaybook()?.name || "",
-    lines,
-    recap: "",
-  });
-  writeCalls(calls.slice(0, 40));
-}
-
-function attachToCall(fields) {
-  const calls = readCalls();
-  const c = calls.find((x) => x.id === state.callId);
-  if (c) {
-    Object.assign(c, fields);
-    writeCalls(calls);
-  }
-}
-
-function attachRecap(text) {
-  const calls = readCalls();
-  const c = calls.find((x) => x.id === state.callId);
-  if (c) {
-    c.recap = text;
-    writeCalls(calls);
-  }
-}
-
-function showPastCalls() {
-  const calls = readCalls();
-  $("calls-body").innerHTML = calls.length
-    ? calls
-        .map((c) => {
-          const first = c.lines.find((l) => l.who === "them")?.text || c.lines[0]?.text || "";
-          return `<button class="call-row" data-id="${c.id}">
-            <b>${esc(new Date(c.at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }))}</b>
-            <span>${esc(c.profile || "")} · ${Math.round(c.secs / 60)} min · you talked ${c.talk}%${c.recap ? " · recap" : ""}</span>
-            <span class="hint">${esc(first.slice(0, 120))}</span></button>`;
-        })
-        .join("")
-    : `<p class="hint">Calls you end are saved here, in this browser only.</p>`;
-  $("calls-dialog").showModal();
-}
-
-function openPastCall(id) {
-  const c = readCalls().find((x) => x.id === id);
-  if (!c) return;
-  const transcript = c.lines.map((l) => `${l.who === "me" ? "Me" : "Them"}: ${l.text}`).join("\n");
-  $("calls-body").innerHTML =
-    `<div class="row-end" style="justify-content:space-between"><button class="ghost small" id="calls-back">Back</button>
-      <span><button class="ghost small" id="calls-dl">Download transcript</button>
-      <button class="ghost small danger-text" id="calls-del">Delete</button></span></div>` +
-    (c.recap ? markdown(c.recap) : `<p class="hint">No recap was written for this call.</p>`) +
-    `<h3>Transcript</h3><pre class="pre">${esc(transcript)}</pre>`;
-  $("calls-back").onclick = showPastCalls;
-  $("calls-dl").onclick = () => download(`helping-hands-call-${new Date(c.at).toISOString().slice(0, 16).replace(/[:T]/g, "-")}.txt`, transcript);
-  $("calls-del").onclick = () => {
-    writeCalls(readCalls().filter((x) => x.id !== id));
-    showPastCalls();
+  const call = {
+    mode: flow.mode === "notes" ? "notes" : "coach",
+    practice: flow.mode === "practice",
+    source: flow.source,
+    scenario: $("scenario").value,
+    autoCoach: $("opt-auto").checked,
+    quiet: $("opt-quiet").checked,
+    meDevice: $("me-device").value,
+    themDevice: $("them-device").value,
+    playbookId: flow.playbookId,
+    ...flow.who,
   };
-}
-
-function talkStats() {
-  let me = 0;
-  let them = 0;
-  for (const l of state.lines) {
-    const n = `${l.text} ${l.interim}`.trim().split(/\s+/).filter(Boolean).length;
-    if (l.who === "me") me += n;
-    else them += n;
-  }
-  return { me, them, mePct: me + them ? Math.round((100 * me) / (me + them)) : 0 };
-}
-
-// How long you've been talking since they last spoke (for the monologue nudge).
-function myStreakSeconds() {
-  let start = null;
-  for (let i = state.lines.length - 1; i >= 0; i--) {
-    const l = state.lines[i];
-    if (l.who !== "me") break;
-    start = l.t;
-  }
-  const last = state.lines.at(-1);
-  if (!start || last?.who !== "me" || Date.now() - (last.updated || last.t) > 6000) return 0;
-  return (Date.now() - start) / 1000;
-}
-
-function tick() {
-  const s = Math.floor((Date.now() - state.startedAt) / 1000);
-  $("timer").textContent = `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
-  const { me, them, mePct } = talkStats();
-  if (me + them > 20) {
-    for (const doc of docs()) {
-      const el = doc.getElementById("talk");
-      if (!el) continue;
-      el.hidden = false;
-      el.textContent = `You talk ${mePct}%`;
-      el.className = `talk ${mePct > 65 ? "high" : ""}`;
-    }
-  }
-  const streak = myStreakSeconds();
-  const nudge = streak > 75 ? "You've been talking for over a minute. Pause and ask them a question." : "";
-  for (const doc of docs()) {
-    const el = doc.getElementById("nudge");
-    if (el) {
-      el.hidden = !nudge;
-      el.textContent = nudge;
-    }
-  }
-}
-
-async function showRecap() {
-  const dlg = $("recap-dialog");
-  $("recap-body").innerHTML = `<p class="hint">Writing your recap...</p>`;
-  dlg.showModal();
+  call.prep = S.buildPrep(call);
+  call.keyterms = S.buildKeyterms(call);
+  S.saveSetting("lastSource", call.source === "practice" ? S.settings().lastSource : call.source);
+  S.saveSetting("quiet", call.quiet);
+  S.saveSetting("autoCoach", call.autoCoach);
+  const btn = $("flow-next");
+  btn.disabled = true;
   try {
-    const text = await streamFromServer(
-      { mode: "recap", prep: getPrep(), transcript: transcriptForApi() },
-      (t) => ($("recap-body").innerHTML = markdown(t))
-    );
-    $("recap-body").dataset.raw = text;
-    attachRecap(text);
+    await E.startCall(call);
   } catch (err) {
-    if (err.name !== "AbortError") $("recap-body").innerHTML = `<p class="bad">${esc(err.message)}</p>`;
+    toast(err.message, 9000);
+    return;
+  } finally {
+    btn.disabled = false;
+  }
+  if (call.playbookId) S.markUsed(call.playbookId);
+  if (call.remember && call.phone) S.rememberCaller({ ...call, playbook: call.playbookId });
+  document.body.classList.toggle("notes-mode", call.mode === "notes");
+  $("live-label").textContent = call.mode === "notes" ? "Transcribing" : call.practice ? "Practice" : "Coaching";
+  $("btn-swap").hidden = call.source !== "room";
+  $("history").innerHTML = "";
+  $("earlier").open = false;
+  go("#live");
+}
+
+function endCall() {
+  const call = E.state.call;
+  const rec = E.stopCall();
+  document.body.classList.remove("notes-mode");
+  if (!rec) {
+    toast("Nothing was transcribed, so there's nothing to save.", 4000);
+    return go("#home");
+  }
+  const pb = S.findPlaybook(call.playbookId);
+  Object.assign(rec, {
+    mode: call.mode,
+    source: call.source,
+    playbook: pb?.name || "",
+    playbookId: call.playbookId,
+    name: call.name,
+    company: call.company,
+    phone: S.normPhone(call.phone),
+    prep: call.prep,
+    title: "",
+    notes: "",
+  });
+  const calls = S.readCalls();
+  calls.unshift(rec);
+  S.writeCalls(calls.slice(0, 60));
+  fresh = rec.id;
+  go(`#call/${rec.id}`);
+}
+
+// ================================================================ call view
+
+let current = null;
+let fresh = "";
+
+function openCall(id) {
+  current = S.readCalls().find((c) => c.id === id);
+  if (!current) return go("#calls");
+  $("call-menu").hidden = true;
+  $("after-bar").hidden = fresh !== id;
+  $("call-back").hidden = fresh === id;
+  showCallTab("notes");
+  renderCallHead();
+  renderTranscriptTab();
+  $("fu-to").value = current.phone ? S.prettyPhone(current.phone) : "";
+  $("fu-text").value = current.followup || "";
+  countFollowup();
+  loadWrap();
+  if (current.notes) renderNotes(current.notes);
+  else if (fresh === id) writeNotes();
+  else $("notes-body").innerHTML = `<p class="loading">No notes yet.</p><button class="btn primary small" id="notes-make">Write notes</button>`;
+}
+
+function renderCallHead() {
+  const c = current;
+  $("call-title").textContent = c.title || c.name || c.playbook || "Call notes";
+  $("call-meta").textContent = [new Date(c.at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }), `${Math.max(1, Math.round(c.secs / 60))} min`, c.mode === "notes" ? "Transcribed" : `you talked ${c.talk}%`].join(" · ");
+}
+
+function showCallTab(t) {
+  for (const b of document.querySelectorAll("#call-tabs button")) b.classList.toggle("on", b.dataset.t === t);
+  for (const el of document.querySelectorAll("#s-call .tab")) el.hidden = el.dataset.t !== t;
+}
+
+const apiLines = (c) => c.lines.map((l) => ({ who: l.who, label: l.label?.replace("Them ", "person ") || undefined, text: l.text }));
+
+async function writeNotes() {
+  const c = current;
+  $("notes-body").innerHTML = `<p class="loading">Writing your notes…</p>`;
+  try {
+    const text = await E.streamFromServer({ mode: "recap", coached: c.mode !== "notes", prep: c.prep, transcript: apiLines(c) }, (t) => {
+      if (current?.id === c.id) renderNotes(t);
+    }, "notesCtrl");
+    const title = text.match(/^#\s+(.+)$/m)?.[1]?.trim() || "";
+    S.updateCall(c.id, { notes: text, title });
+    if (current?.id === c.id) {
+      Object.assign(current, { notes: text, title });
+      renderCallHead();
+    }
+  } catch (err) {
+    if (err.name !== "AbortError") $("notes-body").innerHTML = `<p class="bad">${esc(err.message)}</p><button class="btn small" id="notes-make">Try again</button>`;
   }
 }
 
-// ------------------------------------------------------- follow-up text --
+function renderNotes(md) {
+  $("notes-body").innerHTML = markdown(md);
+}
 
+function renderTranscriptTab() {
+  const c = current;
+  const t0 = c.lines[0]?.t || c.at;
+  const ts = (t) => {
+    const s = Math.max(0, Math.round((t - t0) / 1000));
+    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+  };
+  $("tr-body").innerHTML = c.lines
+    .map((l) => `<div class="line ${l.who}"><span class="who">${l.who === "me" ? "You" : esc(l.label || "Them")}<span class="ts">${ts(l.t)}</span></span><span class="text">${esc(l.text)}</span></div>`)
+    .join("");
+}
+
+const transcriptText = (c) => c.lines.map((l) => `[${new Date(l.t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" })}] ${l.who === "me" ? "Me" : l.label || "Them"}: ${l.text}`).join("\n");
+const fileStamp = (c) => new Date(c.at).toISOString().slice(0, 16).replace(/[:T]/g, "-");
+
+// ---- follow-up
 function countFollowup() {
   const n = $("fu-text").value.length;
-  $("fu-count").textContent = `${n} characters${n > 160 ? ` (${Math.ceil(n / 153)} text segments)` : ""}`;
+  $("fu-count").textContent = n ? `${n} characters${n > 160 ? ` (${Math.ceil(n / 153)} text segments)` : ""}` : "";
 }
 
-async function openFollowup() {
-  const phone = callerPhone();
-  $("fu-to").value = phone ? `(${phone.slice(0, 3)}) ${phone.slice(3, 6)}-${phone.slice(6)}` : "";
-  $("fu-text").value = "";
-  $("fu-count").textContent = "Drafting...";
-  $("followup-dialog").showModal();
+async function draftFollowup() {
+  const c = current;
+  $("fu-count").textContent = "Drafting…";
   try {
-    const text = await streamFromServer(
-      { mode: "followup", prep: getPrep(), transcript: transcriptForApi() },
-      (t) => ($("fu-text").value = t),
-      "followCtrl"
-    );
+    const text = await E.streamFromServer({ mode: "followup", prep: c.prep, transcript: apiLines(c) }, (t) => ($("fu-text").value = t), "followCtrl");
     $("fu-text").value = text.trim();
+    S.updateCall(c.id, { followup: text.trim() });
     countFollowup();
   } catch (err) {
     if (err.name !== "AbortError") $("fu-count").textContent = err.message;
   }
 }
 
-// Opens the phone's own Messages app with the text filled in. Nothing is sent
-// until the user presses Send there.
-function sendFollowup(e) {
-  e.preventDefault();
+function sendFollowup() {
   const to = $("fu-to").value.replace(/[^\d+]/g, "");
   const body = encodeURIComponent($("fu-text").value);
   const sep = /iPhone|iPad|Mac/i.test(navigator.userAgent) ? "&" : "?";
   location.href = `sms:${to}${sep}body=${body}`;
 }
 
-// --------------------------------------------------------------- wrap up --
-// After a call: Claude fills in what happened (outcome, appointment date,
-// address), you check it, then add it to your calendar and save it.
-
+// ---- calendar and details
 const WRAP_FIELDS = { outcome: "wu-outcome", customerName: "wu-name", phone: "wu-phone", company: "wu-company", email: "wu-email", address: "wu-address", services: "wu-services", visitDate: "wu-date", visitTime: "wu-time", visitMinutes: "wu-minutes", summary: "wu-summary", nextStep: "wu-next" };
+const pad = (n) => String(n).padStart(2, "0");
+const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 
 function readWrap() {
   const w = Object.fromEntries(Object.entries(WRAP_FIELDS).map(([k, id]) => [k, $(id).value.trim()]));
@@ -852,50 +468,47 @@ function readWrap() {
 
 function fillWrap(w) {
   for (const [k, id] of Object.entries(WRAP_FIELDS)) if (w[k] != null && w[k] !== "") $(id).value = w[k];
-  syncWrapButtons();
+  syncWrap();
 }
 
-function syncWrapButtons() {
-  const hasDate = Boolean($("wu-date").value);
-  $("wu-cal").disabled = !hasDate;
-  $("wu-ics").disabled = !hasDate;
+function syncWrap() {
+  const has = Boolean($("wu-date").value);
+  $("wu-cal").disabled = !has;
+  $("wu-ics").disabled = !has;
 }
 
-async function openWrapUp() {
-  const b = briefInfo();
+function loadWrap() {
   for (const id of Object.values(WRAP_FIELDS)) $(id).value = "";
+  $("wu-outcome").value = "talked";
   $("wu-minutes").value = 30;
-  const call = readCalls().find((x) => x.id === state.callId);
-  fillWrap({ customerName: b.contact, company: b.property, phone: b.phone ? `(${b.phone.slice(0, 3)}) ${b.phone.slice(3, 6)}-${b.phone.slice(6)}` : "", ...(call?.wrap || {}) });
-  $("wrap-dialog").showModal();
-  if (call?.wrap) {
-    $("wrap-status").textContent = "Saved earlier. Check it, then add it to your calendar or send it.";
-    return;
-  }
-  $("wrap-status").textContent = "Claude is reading the call...";
+  const c = current;
+  fillWrap({ customerName: c.name, company: c.company, phone: c.phone ? S.prettyPhone(c.phone) : "", ...(c.wrap || {}) });
+  $("wrap-status").textContent = c.wrap ? "Saved with this call. Add it to your calendar or copy the details." : "Claude can pull out any appointment and the contact details from the call.";
+}
+
+async function findWrap() {
+  const c = current;
+  const btn = $("wu-find");
+  btn.disabled = true;
+  $("wrap-status").textContent = "Claude is reading the call…";
   try {
     const now = new Date();
     const today = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
-    const weekday = now.toLocaleDateString("en-US", { weekday: "long" });
     const o = await structured({
-      system: `${OUTCOME_RULES}\n\n<prep>\n${prepBlock(getPrep())}\n</prep>`,
-      user: `Today is ${weekday}, ${today}.\n\n<transcript>\n${formatTranscript(transcriptForApi()) || "(empty)"}\n</transcript>`,
+      system: `${OUTCOME_RULES}\n\n<prep>\n${prepBlock(c.prep || {})}\n</prep>`,
+      user: `Today is ${now.toLocaleDateString("en-US", { weekday: "long" })}, ${today}.\n\n<transcript>\n${formatTranscript(apiLines(c)) || "(empty)"}\n</transcript>`,
       schema: OUTCOME_SCHEMA,
       maxTokens: 6000,
     });
-    // What you typed in setup wins over what Claude heard.
-    fillWrap({ ...o, customerName: b.contact || o.customerName, company: b.property || o.company });
-    $("wrap-status").textContent = o.won ? "Looks like a win. Check the details below." : "Check the details below and fix anything Claude got wrong.";
-    attachToCall({ outcome: o.outcome, won: o.won });
+    fillWrap({ ...o, customerName: c.name || o.customerName, company: c.company || o.company });
+    $("wrap-status").textContent = o.visitDate ? "Found an appointment. Check the details, then add it to your calendar." : "No appointment was set on this call. Check the details below.";
   } catch (err) {
-    $("wrap-status").textContent = `Couldn't fill it in automatically: ${err.message}. You can type it in.`;
+    $("wrap-status").textContent = `Couldn't fill it in: ${err.message}`;
+  } finally {
+    btn.disabled = false;
   }
 }
 
-const pad = (n) => String(n).padStart(2, "0");
-
-// Calendar times: local wall-clock time on this device, sent with ctz so Google places them right.
-const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 function visitRange(w) {
   if (!w.visitDate) return null;
   const [y, m, d] = w.visitDate.split("-").map(Number);
@@ -904,359 +517,147 @@ function visitRange(w) {
     return { allDay: true, start: `${y}${pad(m)}${pad(d)}`, end: `${next.getUTCFullYear()}${pad(next.getUTCMonth() + 1)}${pad(next.getUTCDate())}` };
   }
   const [hh, mm] = w.visitTime.split(":").map(Number);
-  const startMin = hh * 60 + mm;
-  const endMin = startMin + (w.visitMinutes || 30);
-  const end = new Date(Date.UTC(y, m - 1, d, 0, endMin));
-  return {
-    allDay: false,
-    start: `${y}${pad(m)}${pad(d)}T${pad(hh)}${pad(mm)}00`,
-    end: `${end.getUTCFullYear()}${pad(end.getUTCMonth() + 1)}${pad(end.getUTCDate())}T${pad(end.getUTCHours())}${pad(end.getUTCMinutes())}00`,
-  };
+  const end = new Date(Date.UTC(y, m - 1, d, 0, hh * 60 + mm + (w.visitMinutes || 30)));
+  return { allDay: false, start: `${y}${pad(m)}${pad(d)}T${pad(hh)}${pad(mm)}00`, end: `${end.getUTCFullYear()}${pad(end.getUTCMonth() + 1)}${pad(end.getUTCDate())}T${pad(end.getUTCHours())}${pad(end.getUTCMinutes())}00` };
 }
 
 function eventText(w) {
-  const who = [w.customerName, w.company].filter(Boolean).join(", ") || "call follow-up";
-  const title = `Appointment: ${who}`;
-  const details = [w.phone && `Phone: ${w.phone}`, w.email && `Email: ${w.email}`, w.services && `About: ${w.services}`, w.summary, w.nextStep && `Next step: ${w.nextStep}`, "Booked on a call with Helping Hands."]
-    .filter(Boolean)
-    .join("\n");
-  return { title, details };
+  const who = [w.customerName, w.company].filter(Boolean).join(", ") || "follow-up";
+  const details = [w.phone && `Phone: ${w.phone}`, w.email && `Email: ${w.email}`, w.services && `About: ${w.services}`, w.summary, w.nextStep && `Next step: ${w.nextStep}`].filter(Boolean).join("\n");
+  return { title: `Appointment: ${who}`, details };
 }
 
-function calendarUrl(w) {
-  const r = visitRange(w);
-  if (!r) return "";
-  const { title, details } = eventText(w);
-  const q = new URLSearchParams({ action: "TEMPLATE", text: title, dates: `${r.start}/${r.end}`, details, location: w.address || "", ctz: TZ });
-  return `https://calendar.google.com/calendar/render?${q}`;
-}
-
-function icsFile(w) {
-  const r = visitRange(w);
-  if (!r) return "";
-  const { title, details } = eventText(w);
-  const escI = (s) => String(s).replace(/\\/g, "\\\\").replace(/[,;]/g, (c) => `\\${c}`).replace(/\n/g, "\\n");
-  const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d+/, "");
-  const when = r.allDay ? [`DTSTART;VALUE=DATE:${r.start}`, `DTEND;VALUE=DATE:${r.end}`] : [`DTSTART;TZID=${TZ}:${r.start}`, `DTEND;TZID=${TZ}:${r.end}`];
-  return ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Helping Hands//Call coach//EN", "BEGIN:VEVENT", `UID:${crypto.randomUUID()}@helping-hand`, `DTSTAMP:${stamp}`, ...when, `SUMMARY:${escI(title)}`, `LOCATION:${escI(w.address || "")}`, `DESCRIPTION:${escI(details)}`, "END:VEVENT", "END:VCALENDAR", ""].join("\r\n");
-}
-
-function saveWrap(e) {
-  e.preventDefault();
+function wrapText() {
   const w = readWrap();
-  attachToCall({ wrap: w, outcome: w.outcome });
-  $("wrap-status").textContent = "Saved with this call under Past calls.";
-  toast("Saved with this call.", 2500);
+  return [`Outcome: ${$("wu-outcome").selectedOptions[0]?.textContent}`, w.customerName && `Name: ${w.customerName}`, w.phone && `Phone: ${w.phone}`, w.email && `Email: ${w.email}`, w.company && `Company: ${w.company}`, w.address && `Address: ${w.address}`, w.services && `About: ${w.services}`, w.visitDate && `Appointment: ${w.visitDate} ${w.visitTime || ""}`.trim(), w.summary && `Notes: ${w.summary}`, w.nextStep && `Next step: ${w.nextStep}`].filter(Boolean).join("\n");
 }
 
-function wrapNotes() {
-  const w = readWrap();
-  const label = $("wu-outcome").selectedOptions[0]?.textContent || w.outcome;
-  return [
-    `Outcome: ${label}`,
-    w.customerName && `Name: ${w.customerName}`,
-    w.phone && `Phone: ${w.phone}`,
-    w.company && `Company: ${w.company}`,
-    w.email && `Email: ${w.email}`,
-    w.address && `Address: ${w.address}`,
-    w.services && `About: ${w.services}`,
-    w.visitDate && `Appointment: ${w.visitDate}${w.visitTime ? ` ${w.visitTime}` : ""}`,
-    w.summary && `Notes: ${w.summary}`,
-    w.nextStep && `Next step: ${w.nextStep}`,
-  ].filter(Boolean).join("\n");
+// ================================================================ playbooks
+
+let libCat = "all";
+
+function renderPlaybooks() {
+  const mine = S.myPlaybooks();
+  $("pb-mine-wrap").hidden = !mine.length;
+  $("pb-mine").innerHTML = mine.map(playbookCard).join("");
+  catChips($("lib-cats"), libCat, false);
+  const { lib } = filterPlaybooks($("lib-search").value, libCat);
+  $("pb-count").textContent = `${TEMPLATES.length} templates`;
+  $("pb-lib").innerHTML = lib.map(playbookCard).join("") || `<div class="empty">No templates match.</div>`;
 }
 
-// ---------------------------------------------------------- weekly report --
-const REPORTS_KEY = "helpinghand.reports.v1";
-const WEEKLY_SNOOZE = "helpinghand.weeklySnooze";
-const WEEK = 7 * 864e5;
+export function previewPlaybook(id) {
+  const p = S.findPlaybook(id);
+  if (!p) return;
+  const list = (a) => `<ul>${a.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`;
+  const sec = (t, h) => (h ? `<div class="pv-sec"><span>${t}</span>${h}</div>` : "");
+  $("pb-sheet-body").innerHTML =
+    `<span class="hint">${p.template ? esc(CATEGORIES.find((c) => c.id === p.cat)?.name || "Template") : "Your playbook"}</span><h2>${esc(p.name)}</h2>` +
+    sec("Goal", esc(p.goal || "")) +
+    sec("Who they are", esc(p.who || "")) +
+    sec("Questions to ask", p.questions?.length ? list(p.questions) : "") +
+    sec("Pushback and answers", (p.objections || []).filter((o) => o.q).map((o) => `<div class="obj"><b>“${esc(o.q)}”</b><br>${esc(o.a || "")}</div>`).join("")) +
+    sec("What wins them over", esc(p.win || "")) +
+    sec("Facts", p.facts ? `<div style="white-space:pre-wrap">${esc(p.facts)}</div>` : "") +
+    sec("Notes", p.notes ? `<div style="white-space:pre-wrap">${esc(p.notes)}</div>` : "") +
+    (p.template ? `<p class="hint">Templates use what you wrote in Settings, About you, for your business facts and prices.</p>` : "");
+  $("pb-sheet-foot").innerHTML = p.template
+    ? `<button class="btn ghost" data-sheet="close">Close</button><button class="btn" data-sheet="customize">Customize</button><button class="btn primary" data-sheet="use">Use for a call</button>`
+    : `<button class="btn ghost danger-text" data-sheet="delete">Delete</button><button class="btn" data-sheet="share">Share</button><button class="btn" data-sheet="edit">Edit</button><button class="btn primary" data-sheet="use">Use for a call</button>`;
+  $("pb-sheet").dataset.id = id;
+  $("pb-sheet").showModal();
+}
 
-function lastReportAt() {
-  try {
-    return JSON.parse(localStorage.getItem(REPORTS_KEY) || "[]")[0]?.at || 0;
-  } catch {
-    return 0;
+function sheetAction(act) {
+  const id = $("pb-sheet").dataset.id;
+  const p = S.findPlaybook(id);
+  if (act === "close") return $("pb-sheet").close();
+  $("pb-sheet").close();
+  if (act === "use") startFlow("coach", id);
+  if (act === "customize") openBuilder({ from: p, copy: true });
+  if (act === "edit") openBuilder({ from: p });
+  if (act === "share") download(`playbook-${p.name.replace(/\W+/g, "-").toLowerCase()}.json`, JSON.stringify({ app: "helping-hands", kind: "playbooks", playbooks: [p] }, null, 2), "application/json");
+  if (act === "delete") {
+    if (!confirmTwice(`Delete "${p.name}"?`)) return previewPlaybook(id);
+    S.deletePlaybook(id);
+    renderPlaybooks();
+    toast("Playbook deleted.", 2500);
   }
 }
 
-// Offer the report once a week when there were calls since the last one.
-function checkWeekly() {
-  const since = Math.max(lastReportAt(), Date.now() - WEEK);
-  const fresh = readCalls().filter((c) => c.at > since).length;
-  const snoozed = Date.now() - Number(localStorage.getItem(WEEKLY_SNOOZE) || 0) < 864e5;
-  $("weekly-banner").hidden = !(fresh >= 2 && Date.now() - lastReportAt() > WEEK - 864e5 && !snoozed);
+// ==================================================================== calls
+
+function renderCalls() {
+  const q = $("calls-search").value.trim().toLowerCase();
+  const calls = S.readCalls().filter((c) => !q || [c.title, c.name, c.company, c.playbook, c.notes, ...c.lines.map((l) => l.text)].join(" ").toLowerCase().includes(q));
+  $("calls-list").innerHTML = calls.length ? calls.map(callItem).join("") : `<div class="empty">${q ? "No calls match that search." : "No calls yet. Your calls and their notes will be saved here, on this device only."}</div>`;
 }
 
-function callsForReport() {
-  const all = readCalls();
-  let calls = all.filter((c) => c.at > Date.now() - WEEK);
-  if (calls.length < 3) calls = all.slice(0, 15);
-  return calls
-    .map((c) => {
-      const body = c.recap ? `Recap:\n${c.recap.slice(0, 2500)}` : `Transcript excerpt:\n${c.lines.map((l) => `${l.who === "me" ? "ME" : "THEM"}: ${l.text}`).join("\n").slice(0, 3000)}`;
-      return `### ${new Date(c.at).toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}
-Playbook: ${c.playbook || c.profile || "unknown"} · ${Math.round(c.secs / 60)} min · user talked ${c.talk}% · outcome: ${c.outcome || "not recorded"}
-${body}`;
-    })
-    .join("\n\n");
+const WEEK = 7 * 864e5;
+function checkWeekly() {
+  const last = S.readReports()[0]?.at || 0;
+  const fresh = S.readCalls().filter((c) => c.at > Math.max(last, Date.now() - WEEK)).length;
+  const snoozed = Date.now() - (S.settings().weeklySnooze || 0) < 864e5;
+  $("weekly-banner").hidden = !(fresh >= 3 && Date.now() - last > WEEK - 864e5 && !snoozed);
 }
 
 async function weeklyReport() {
-  const calls = callsForReport();
-  if (!calls) {
-    $("calls-body").innerHTML = `<p class="hint">No calls saved yet. The report needs at least one finished call.</p>`;
-    return;
-  }
-  $("calls-body").innerHTML = `<p class="hint">Writing your weekly report...</p>`;
+  const all = S.readCalls();
+  let calls = all.filter((c) => c.at > Date.now() - WEEK);
+  if (calls.length < 3) calls = all.slice(0, 15);
+  const box = $("report-box");
+  box.hidden = false;
+  if (!calls.length) return (box.innerHTML = `<p class="loading">The report needs at least one finished call.</p>`);
+  const text = calls
+    .map((c) => `### ${new Date(c.at).toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}\nPlaybook: ${c.playbook || (c.mode === "notes" ? "transcribe only" : "none")} · ${Math.round(c.secs / 60)} min · user talked ${c.talk}% · outcome: ${c.wrap?.outcome || "not recorded"}\n${c.notes ? `Notes:\n${c.notes.slice(0, 2500)}` : `Transcript excerpt:\n${c.lines.map((l) => `${l.who === "me" ? "ME" : "THEM"}: ${l.text}`).join("\n").slice(0, 3000)}`}`)
+    .join("\n\n");
+  box.innerHTML = `<p class="loading">Writing your weekly report…</p>`;
   try {
-    const text = await streamFromServer({ mode: "trends", calls }, (t) => ($("calls-body").innerHTML = markdown(t)), "reportCtrl");
-    const reports = JSON.parse(localStorage.getItem(REPORTS_KEY) || "[]");
-    reports.unshift({ at: Date.now(), text });
-    localStorage.setItem(REPORTS_KEY, JSON.stringify(reports.slice(0, 12)));
-    $("calls-body").innerHTML =
-      `<div class="row-end"><button class="ghost small" id="report-copy">Copy</button><button class="ghost small" id="report-back">Back to calls</button></div>` + markdown(text);
-    $("report-copy").onclick = () => navigator.clipboard.writeText(text).then(() => toast("Report copied.", 2000));
-    $("report-back").onclick = showPastCalls;
-    $("weekly-banner").hidden = true;
+    const out = await E.streamFromServer({ mode: "trends", calls: text }, (t) => (box.innerHTML = markdown(t)), "reportCtrl");
+    S.addReport(out);
   } catch (err) {
-    if (err.name !== "AbortError") $("calls-body").innerHTML = `<p class="bad">${esc(err.message)}</p>`;
+    if (err.name !== "AbortError") box.innerHTML = `<p class="bad">${esc(err.message)}</p>`;
   }
 }
 
-// --------------------------------------------------------- floating card --
+// ================================================================= settings
 
-function docs() {
-  return state.pipWindow ? [document, state.pipWindow.document] : [document];
-}
-
-async function popOut() {
-  if (!("documentPictureInPicture" in window)) {
-    toast("Pop out needs Chrome or Edge version 116 or newer.");
-    return;
+function renderSettings() {
+  const k = hasKeys();
+  for (const [id, on] of [["ks-anthropic", k.claude], ["ks-deepgram", k.deepgram]]) {
+    $(id).textContent = on ? "Connected" : "Not set";
+    $(id).className = `keystate ${on ? "ok" : "bad"}`;
   }
-  if (state.pipWindow) {
-    state.pipWindow.close();
-    return;
-  }
-  const coach = $("coach");
-  const home = coach.parentElement;
-  const pip = await documentPictureInPicture.requestWindow({ width: 400, height: 460 });
-  state.pipWindow = pip;
-  for (const link of document.querySelectorAll('link[rel="stylesheet"]')) {
-    const l = pip.document.createElement("link");
-    l.rel = "stylesheet";
-    l.href = link.href;
-    pip.document.head.appendChild(l);
-  }
-  pip.document.title = "Helping Hands";
-  pip.document.body.classList.add("pip");
-  pip.document.body.appendChild(coach);
-  $("btn-pop").textContent = "Dock";
-  pip.document.addEventListener("keydown", onKey);
-  pip.addEventListener("pagehide", () => {
-    home.prepend(coach);
-    state.pipWindow = null;
-    coach.querySelector("#btn-pop").textContent = "Pop out";
-  });
+  $("set-model").innerHTML = MODELS.map(([v, t]) => `<option value="${v}">${esc(t)}</option>`).join("");
+  $("set-model").value = getKeys().model || DEFAULT_MODEL;
+  const set = S.settings();
+  const biz = S.business();
+  $("set-name").value = set.myName || "";
+  $("set-about").value = biz.about;
+  $("set-answers").value = biz.answers;
+  $("set-keyterms").value = biz.keyterms;
+  $("set-quiet").checked = set.quiet !== false;
+  $("set-auto").checked = set.autoCoach !== false;
+  const people = S.contacts();
+  $("contacts-list").innerHTML = people.length
+    ? people.map((c) => `<div class="list-item"><span class="li-icon">☺</span><span class="li-main"><b>${esc(c.name || S.prettyPhone(c.phone))}</b><small>${esc([S.prettyPhone(c.phone), c.property, S.findPlaybook(c.playbook)?.name].filter(Boolean).join(" · "))}</small></span><button class="btn small ghost danger-text" data-forget="${esc(c.phone)}">Remove</button></div>`).join("")
+    : `<div class="empty">People you call are saved here when "Remember this person" is on.</div>`;
 }
 
-// ----------------------------------------------------------------- utils --
-
-
-
-function markdown(md) {
-  const out = [];
-  let list = false;
-  for (const raw of md.split("\n")) {
-    const line = raw.trimEnd();
-    const bullet = line.match(/^\s*[-*]\s+(.*)$/);
-    if (!bullet && list) { out.push("</ul>"); list = false; }
-    if (bullet) {
-      if (!list) { out.push("<ul>"); list = true; }
-      out.push(`<li>${inline(bullet[1])}</li>`);
-    } else if (/^#{1,3}\s/.test(line)) {
-      out.push(`<h3>${inline(line.replace(/^#+\s*/, ""))}</h3>`);
-    } else if (line.trim()) {
-      out.push(`<p>${inline(line)}</p>`);
-    }
-  }
-  if (list) out.push("</ul>");
-  return out.join("");
-}
-
-function download(name, text, type = "text/plain") {
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(new Blob([text], { type }));
-  a.download = name;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-}
-
-function onKey(e) {
-  if (e.altKey && (e.key === "h" || e.key === "H")) {
-    e.preventDefault();
-    requestCoach("help");
-  }
-}
-
-// ---------------------------------------------------------------- wiring --
-
-function wire() {
-  initSetup({ toast });
-  loadAudioSettings();
-  checkStatus(true);
-  listDevices();
-  navigator.mediaDevices?.addEventListener?.("devicechange", listDevices);
-
-  $("auto-coach").addEventListener("change", saveAudioSettings);
-  $("quiet").addEventListener("change", saveAudioSettings);
-  $("btn-calls").addEventListener("click", showPastCalls);
-  $("btn-calls-close").addEventListener("click", () => $("calls-dialog").close());
-  $("calls-body").addEventListener("click", (e) => {
-    const row = e.target.closest(".call-row");
-    if (row) openPastCall(row.dataset.id);
-  });
-  const syncSource = () => {
-    $("them-device-row").hidden = $("them-source").value !== "device";
-    $("practice-row").hidden = $("them-source").value !== "practice";
-    saveAudioSettings();
-  };
-  $("them-source").addEventListener("change", syncSource);
-  syncSource();
-
-  $("btn-start").addEventListener("click", startCall);
-  $("btn-stop").addEventListener("click", stopCall);
-  $("btn-recap").addEventListener("click", showRecap);
-  $("btn-newcall").addEventListener("click", newCall);
-  $("btn-followup-after").addEventListener("click", openFollowup);
-  state.emptyCoach = $("coach-body").innerHTML;
-  setStage("idle");
-  // Phone menu
-  const closeMenu = () => {
-    document.body.classList.remove("menu-open");
-    $("btn-menu").setAttribute("aria-expanded", "false");
-  };
-  $("btn-menu").addEventListener("click", (e) => {
-    e.stopPropagation();
-    const open = document.body.classList.toggle("menu-open");
-    $("btn-menu").setAttribute("aria-expanded", String(open));
-  });
-  $("menu").addEventListener("click", closeMenu);
-  document.addEventListener("click", (e) => !e.target.closest("#menu") && closeMenu());
-  // These live inside the floating card, so they work after Pop out too.
-  $("btn-help").addEventListener("click", () => requestCoach("help"));
-  $("btn-pop").addEventListener("click", popOut);
-  $("ask-form").addEventListener("submit", (e) => {
-    e.preventDefault();
-    const q = $("ask-input").value.trim();
-    if (!q) return;
-    $("ask-input").value = "";
-    requestCoach("ask", q);
-  });
-
-  $("manual-form").addEventListener("submit", (e) => {
-    e.preventDefault();
-    const text = $("manual-input").value.trim();
-    if (!text) return;
-    $("manual-input").value = "";
-    addManualLine($("manual-who").value, text);
-  });
-  $("btn-swap").addEventListener("click", swapSpeakers);
-  $("btn-download").addEventListener("click", () => {
-    const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-");
-    download(`helping-hands-transcript-${stamp}.txt`, transcriptAsText() || "(empty)");
-  });
-  $("btn-recap-close").addEventListener("click", () => {
-    state.coachCtrl?.abort();
-    $("recap-dialog").close();
-  });
-  $("btn-recap-copy").addEventListener("click", async () => {
-    await navigator.clipboard.writeText($("recap-body").dataset.raw || $("recap-body").innerText);
-    toast("Recap copied.", 2500);
-  });
-
-  $("btn-followup").addEventListener("click", openFollowup);
-  $("btn-wrap").addEventListener("click", openWrapUp);
-  $("wu-close").addEventListener("click", () => $("wrap-dialog").close());
-  $("wu-cal").addEventListener("click", () => {
-    const url = calendarUrl(readWrap());
-    if (url) window.open(url, "_blank", "noopener");
-  });
-  $("wu-ics").addEventListener("click", () => {
-    const ics = icsFile(readWrap());
-    if (ics) download("appointment.ics", ics, "text/calendar");
-  });
-  for (const id of ["wu-date", "wu-outcome"]) $(id).addEventListener("change", syncWrapButtons);
-  $("wrap-form").addEventListener("submit", saveWrap);
-  $("wu-copy").addEventListener("click", async () => {
-    await navigator.clipboard.writeText(wrapNotes());
-    toast("Notes copied.", 2000);
-  });
-  $("btn-weekly").addEventListener("click", () => weeklyReport());
-  $("btn-weekly-banner").addEventListener("click", () => {
-    $("weekly-banner").hidden = true;
-    $("calls-dialog").showModal();
-    weeklyReport();
-  });
-  $("btn-weekly-dismiss").addEventListener("click", () => {
-    $("weekly-banner").hidden = true;
-    localStorage.setItem(WEEKLY_SNOOZE, String(Date.now()));
-  });
-  checkWeekly();
-  $("fu-close").addEventListener("click", () => {
-    state.followCtrl?.abort();
-    $("followup-dialog").close();
-  });
-  $("fu-text").addEventListener("input", countFollowup);
-  $("fu-copy").addEventListener("click", async () => {
-    await navigator.clipboard.writeText($("fu-text").value);
-    toast("Copied.", 2000);
-  });
-  $("followup-form").addEventListener("submit", sendFollowup);
-
-  wireSettings();
-  initWizard({ toast, onDone: () => { checkStatus(); initSetup({ toast, again: true }); } });
-  wireInstall();
-  $("btn-guide").addEventListener("click", () => window.open("./guide.html", "_blank", "noopener"));
-
-  document.addEventListener("keydown", onKey);
-  window.addEventListener("beforeunload", (e) => {
-    if (state.live) e.preventDefault();
-  });
-}
-
-
-// --------------------------------------------------------------- settings --
-
-const DATA_KEYS = ["hh-open.playbooks.v1", CALLS_KEY, REPORTS_KEY];
-
-function fillSettings() {
-  const k = getKeys();
-  $("key-model").innerHTML = MODELS.map(([v, t]) => `<option value="${v}">${esc(t)}</option>`).join("");
-  $("key-model").value = k.model || DEFAULT_MODEL;
-  const biz = businessProfile();
-  $("biz-about").value = biz.about;
-  $("biz-answers").value = biz.answers;
-  $("biz-keyterms").value = biz.keyterms;
-  checkStatus();
-}
-
-function saveBusiness() {
-  saveSetting("business", { about: $("biz-about").value, answers: $("biz-answers").value, keyterms: $("biz-keyterms").value });
+function saveAbout() {
+  S.saveSetting("myName", $("set-name").value.trim());
+  S.saveSetting("business", { about: $("set-about").value, answers: $("set-answers").value, keyterms: $("set-keyterms").value });
 }
 
 function exportData(playbooksOnly) {
   const stamp = new Date().toISOString().slice(0, 10);
-  let out;
   if (playbooksOnly) {
-    const st = JSON.parse(localStorage.getItem("hh-open.playbooks.v1") || "{}");
-    if (!st.mine?.length) return toast("You don't have any playbooks of your own yet. Duplicate a built-in or make a new one first.", 5000);
-    out = { app: "helping-hands-open", kind: "playbooks", playbooks: st.mine };
-    download(`helping-hands-playbooks-${stamp}.json`, JSON.stringify(out, null, 2), "application/json");
-  } else {
-    out = { app: "helping-hands-open", kind: "backup", data: Object.fromEntries(DATA_KEYS.map((k) => [k, localStorage.getItem(k)])) };
-    download(`helping-hands-backup-${stamp}.json`, JSON.stringify(out, null, 2), "application/json");
+    const mine = S.myPlaybooks();
+    if (!mine.length) return toast("You don't have playbooks of your own yet. Build or customize one first.", 4000);
+    return download(`helping-hands-playbooks-${stamp}.json`, JSON.stringify({ app: "helping-hands", kind: "playbooks", playbooks: mine }, null, 2), "application/json");
   }
+  const data = Object.fromEntries(S.STORAGE_KEYS.map((k) => [k, localStorage.getItem(k)]));
+  download(`helping-hands-backup-${stamp}.json`, JSON.stringify({ app: "helping-hands", kind: "backup", data }, null, 2), "application/json");
 }
 
 async function importData(file) {
@@ -1264,66 +665,264 @@ async function importData(file) {
   try {
     obj = JSON.parse(await file.text());
   } catch {
-    return toast("That file isn't a Helping Hands backup.", 5000);
+    return toast("That file isn't a Helping Hands file.");
   }
-  if (obj?.app !== "helping-hands-open") return toast("That file isn't a Helping Hands backup.", 5000);
+  if (!/helping-hand/.test(obj?.app || "")) return toast("That file isn't a Helping Hands file.");
   if (obj.kind === "playbooks") {
-    const st = JSON.parse(localStorage.getItem("hh-open.playbooks.v1") || "null") || { mine: [], contacts: [], brief: {}, settings: {} };
-    st.mine ||= [];
-    let added = 0;
+    let n = 0;
     for (const pb of obj.playbooks || []) {
       if (!pb?.name) continue;
-      st.mine.push({ ...pb, id: `m-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}` });
-      added++;
+      S.savePlaybook({ ...pb, id: "" });
+      n++;
     }
-    localStorage.setItem("hh-open.playbooks.v1", JSON.stringify(st));
-    initSetup({ toast, again: true });
-    return toast(`Added ${added} playbook${added === 1 ? "" : "s"}.`, 4000);
+    toast(`Added ${n} playbook${n === 1 ? "" : "s"}. Find them under Playbooks.`, 4000);
+    return;
   }
-  if (!confirmInline("Importing a full backup replaces the playbooks, callers and past calls on this device.")) return;
-  for (const [k, v] of Object.entries(obj.data || {})) if (DATA_KEYS.includes(k) && typeof v === "string") localStorage.setItem(k, v);
+  if (!confirmTwice("Importing a full backup replaces the playbooks, people and calls on this device.")) return;
+  for (const [k, v] of Object.entries(obj.data || {})) if (S.STORAGE_KEYS.includes(k) && typeof v === "string") localStorage.setItem(k, v);
   location.reload();
 }
 
-// A second click within 6 seconds confirms (no browser dialogs).
-function confirmInline(msg) {
+// ==================================================================== utils
+
+// A second tap within 6 seconds confirms (no browser pop-ups).
+export function confirmTwice(msg) {
   const now = Date.now();
-  if (confirmInline.msg === msg && now - confirmInline.at < 6000) {
-    confirmInline.msg = "";
+  if (confirmTwice.msg === msg && now - confirmTwice.at < 6000) {
+    confirmTwice.msg = "";
     return true;
   }
-  confirmInline.msg = msg;
-  confirmInline.at = now;
-  toast(`${msg} Do it again within 6 seconds to confirm.`, 6000);
+  confirmTwice.msg = msg;
+  confirmTwice.at = now;
+  toast(`${msg} Tap again to confirm.`, 6000);
   return false;
 }
 
-function wireSettings() {
-  $("btn-settings").addEventListener("click", () => {
-    fillSettings();
-    $("settings-dialog").showModal();
+export function markdown(md) {
+  const out = [];
+  let list = false;
+  for (const raw of md.split("\n")) {
+    const line = raw.trimEnd();
+    const bullet = line.match(/^\s*[-*]\s+(.*)$/);
+    if (!bullet && list) {
+      out.push("</ul>");
+      list = false;
+    }
+    if (bullet) {
+      if (!list) {
+        out.push("<ul>");
+        list = true;
+      }
+      const todo = bullet[1].match(/^\[( |x)\]\s*(.*)$/i);
+      out.push(todo ? `<li class="todo"><label class="check"><input type="checkbox" ${todo[1] !== " " ? "checked" : ""}/> <span>${inline(todo[2])}</span></label></li>` : `<li>${inline(bullet[1])}</li>`);
+    } else if (/^#\s/.test(line)) out.push(`<h1>${inline(line.replace(/^#\s*/, ""))}</h1>`);
+    else if (/^#{2,3}\s/.test(line)) out.push(`<h3>${inline(line.replace(/^#+\s*/, ""))}</h3>`);
+    else if (line.trim()) out.push(`<p>${inline(line)}</p>`);
+  }
+  if (list) out.push("</ul>");
+  return out.join("");
+}
+
+export function download(name, text, type = "text/plain") {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([text], { type }));
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+const copy = (text, msg = "Copied.") => navigator.clipboard.writeText(text).then(() => toast(msg, 2000), () => toast("Couldn't copy on this device."));
+
+// =================================================================== wiring
+
+function wire() {
+  window.addEventListener("hashchange", route);
+  document.addEventListener("click", (e) => {
+    const t = e.target.closest("[data-go],[data-pb],[data-call],[data-pick],[data-cat],[data-person],[data-edit],[data-sheet],[data-forget]");
+    if (!t) return;
+    const d = t.dataset;
+    if (d.go === "#builder") openBuilder();
+    else if (d.go) go(d.go);
+    else if (d.pb) startFlow("coach", d.pb);
+    else if (d.call) go(`#call/${d.call}`);
+    else if (d.pick) {
+      if (t.closest("#pick-list")) {
+        flow.playbookId = d.pick;
+        flowNext();
+      } else previewPlaybook(d.pick);
+    } else if (d.cat) {
+      if (t.closest("#pick-cats")) (pickCat = d.cat), renderPicker();
+      else (libCat = d.cat), renderPlaybooks();
+    } else if (d.person) fillPerson(d.person);
+    else if (d.edit) {
+      flow.i = flow.steps.indexOf(d.edit);
+      renderFlow();
+    } else if (d.sheet) sheetAction(d.sheet);
+    else if (d.forget) {
+      S.removeContact(d.forget);
+      renderSettings();
+    }
   });
-  $("btn-settings-close").addEventListener("click", () => $("settings-dialog").close());
-  $("settings-form").addEventListener("submit", (e) => {
+
+  // Home
+  $("start-coach").addEventListener("click", () => startFlow("coach"));
+  $("start-notes").addEventListener("click", () => startFlow("notes"));
+  $("start-practice").addEventListener("click", () => startFlow("practice"));
+  $("btn-tour-home").addEventListener("click", openTour);
+  $("btn-tour-dismiss").addEventListener("click", () => {
+    S.saveSetting("tourDismissed", true);
+    $("home-tour").hidden = true;
+  });
+  $("btn-weekly-banner").addEventListener("click", () => {
+    go("#calls");
+    weeklyReport();
+  });
+  $("btn-weekly-dismiss").addEventListener("click", () => {
+    S.saveSetting("weeklySnooze", Date.now());
+    $("weekly-banner").hidden = true;
+  });
+
+  // New call flow
+  $("flow-next").addEventListener("click", flowNext);
+  $("flow-skip").addEventListener("click", () => {
+    for (const id of ["who-phone", "who-name", "who-company", "who-notes"]) $(id).value = "";
+    flowNext();
+  });
+  $("flow-back").addEventListener("click", flowBack);
+  $("flow-close").addEventListener("click", () => go("#home"));
+  $("pick-search").addEventListener("input", renderPicker);
+  $("who-phone").addEventListener("input", () => {
+    showMatch();
+    const c = S.findContact($("who-phone").value);
+    if (c && !$("who-name").value) fillPerson(c.phone);
+  });
+  $("where-list").addEventListener("change", (e) => {
+    if (e.target.name !== "src") return;
+    flow.source = e.target.value;
+    renderWhere();
+  });
+  $("scenario").addEventListener("change", () => (flow.scenario = $("scenario").value));
+
+  // Live
+  $("btn-stop").addEventListener("click", endCall);
+  $("btn-help").addEventListener("click", () => E.requestCoach("help"));
+  $("btn-pop").addEventListener("click", E.popOut);
+  $("ask-form").addEventListener("submit", (e) => {
     e.preventDefault();
-    const patch = { model: $("key-model").value };
-    const a = $("key-anthropic").value.trim();
-    const d = $("key-deepgram").value.trim();
-    if (a) patch.anthropic = a;
-    if (d) patch.deepgram = d;
+    const q = $("ask-input").value.trim();
+    if (!q) return;
+    $("ask-input").value = "";
+    E.requestCoach("ask", q);
+  });
+  $("manual-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const text = $("manual-input").value.trim();
+    if (!text) return;
+    $("manual-input").value = "";
+    E.addManualLine($("manual-who").value, text);
+  });
+  $("btn-swap").addEventListener("click", E.swapSpeakers);
+  document.addEventListener("keydown", (e) => {
+    if (E.state.live && e.altKey && (e.key === "h" || e.key === "H")) {
+      e.preventDefault();
+      E.requestCoach("help");
+    }
+  });
+  window.addEventListener("beforeunload", (e) => E.state.live && e.preventDefault());
+
+  // Call view
+  $("call-tabs").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-t]");
+    if (b) showCallTab(b.dataset.t);
+  });
+  $("call-back").addEventListener("click", () => history.length > 1 ? history.back() : go("#calls"));
+  $("after-done").addEventListener("click", () => {
+    fresh = "";
+    go("#home");
+  });
+  $("call-more").addEventListener("click", (e) => {
+    e.stopPropagation();
+    $("call-menu").hidden = !$("call-menu").hidden;
+  });
+  document.addEventListener("click", (e) => !e.target.closest("#call-menu") && ($("call-menu").hidden = true));
+  $("notes-body").addEventListener("click", (e) => e.target.id === "notes-make" && writeNotes());
+  $("notes-redo").addEventListener("click", writeNotes);
+  $("notes-copy").addEventListener("click", () => current?.notes && copy(current.notes, "Notes copied."));
+  $("call-copy-all").addEventListener("click", () => current?.notes && copy(current.notes, "Notes copied."));
+  $("tr-copy").addEventListener("click", () => copy(transcriptText(current), "Transcript copied."));
+  const dl = () => download(`helping-hands-${fileStamp(current)}.txt`, `${current.title || "Call"}\n\n${current.notes ? `${current.notes}\n\n---\n\n` : ""}${transcriptText(current)}`);
+  $("tr-dl").addEventListener("click", dl);
+  $("call-dl").addEventListener("click", dl);
+  $("call-del").addEventListener("click", () => {
+    if (!confirmTwice("Delete this call and its notes?")) return;
+    S.writeCalls(S.readCalls().filter((c) => c.id !== current.id));
+    fresh = "";
+    go("#calls");
+  });
+  $("fu-draft").addEventListener("click", draftFollowup);
+  $("fu-text").addEventListener("input", countFollowup);
+  $("fu-copy").addEventListener("click", () => copy($("fu-text").value));
+  $("fu-send").addEventListener("click", sendFollowup);
+  $("wu-find").addEventListener("click", findWrap);
+  $("wu-date").addEventListener("change", syncWrap);
+  $("wu-copy").addEventListener("click", () => copy(wrapText(), "Details copied."));
+  $("wu-cal").addEventListener("click", () => {
+    const w = readWrap();
+    const r = visitRange(w);
+    if (!r) return;
+    const { title, details } = eventText(w);
+    window.open(`https://calendar.google.com/calendar/render?${new URLSearchParams({ action: "TEMPLATE", text: title, dates: `${r.start}/${r.end}`, details, location: w.address || "", ctz: TZ })}`, "_blank", "noopener");
+  });
+  $("wu-ics").addEventListener("click", () => {
+    const w = readWrap();
+    const r = visitRange(w);
+    if (!r) return;
+    const { title, details } = eventText(w);
+    const escI = (s) => String(s).replace(/\\/g, "\\\\").replace(/[,;]/g, (c) => `\\${c}`).replace(/\n/g, "\\n");
+    const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d+/, "");
+    const when = r.allDay ? [`DTSTART;VALUE=DATE:${r.start}`, `DTEND;VALUE=DATE:${r.end}`] : [`DTSTART;TZID=${TZ}:${r.start}`, `DTEND;TZID=${TZ}:${r.end}`];
+    download("appointment.ics", ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Helping Hands//Call coach//EN", "BEGIN:VEVENT", `UID:${crypto.randomUUID()}@helping-hands`, `DTSTAMP:${stamp}`, ...when, `SUMMARY:${escI(title)}`, `LOCATION:${escI(w.address || "")}`, `DESCRIPTION:${escI(details)}`, "END:VEVENT", "END:VCALENDAR", ""].join("\r\n"), "text/calendar");
+  });
+  $("wu-save").addEventListener("click", () => {
+    const w = readWrap();
+    S.updateCall(current.id, { wrap: w });
+    current.wrap = w;
+    toast("Saved with this call.", 2500);
+  });
+
+  // Playbooks
+  $("lib-search").addEventListener("input", renderPlaybooks);
+  $("pb-sheet").addEventListener("click", (e) => e.target === $("pb-sheet") && $("pb-sheet").close());
+
+  // Calls
+  $("calls-search").addEventListener("input", renderCalls);
+  $("btn-weekly").addEventListener("click", weeklyReport);
+
+  // Settings
+  for (const id of ["set-name", "set-about", "set-answers", "set-keyterms"]) $(id).addEventListener("input", saveAbout);
+  $("set-model").addEventListener("change", () => saveKeys({ model: $("set-model").value }));
+  $("set-quiet").addEventListener("change", () => S.saveSetting("quiet", $("set-quiet").checked));
+  $("set-auto").addEventListener("change", () => S.saveSetting("autoCoach", $("set-auto").checked));
+  $("btn-keys").addEventListener("click", () => $("keys-sheet").showModal());
+  $("keys-close").addEventListener("click", () => $("keys-sheet").close());
+  $("keys-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const patch = {};
+    if ($("key-anthropic").value.trim()) patch.anthropic = $("key-anthropic").value.trim();
+    if ($("key-deepgram").value.trim()) patch.deepgram = $("key-deepgram").value.trim();
     saveKeys(patch);
     $("key-anthropic").value = "";
     $("key-deepgram").value = "";
-    checkStatus();
-    toast("Saved on this device.", 2500);
+    $("keys-sheet").close();
+    renderSettings();
+    toast("Keys saved on this device.", 2500);
   });
   $("btn-forget-keys").addEventListener("click", () => {
-    if (!confirmInline("This removes both keys from this device.")) return;
+    if (!confirmTwice("Remove both keys from this device?")) return;
     forgetKeys();
-    checkStatus();
-    toast("Keys removed from this device.", 3000);
+    $("keys-sheet").close();
+    renderSettings();
   });
-  for (const id of ["biz-about", "biz-answers", "biz-keyterms"]) $(id).addEventListener("input", saveBusiness);
   $("btn-export").addEventListener("click", () => exportData(false));
   $("btn-export-pb").addEventListener("click", () => exportData(true));
   $("btn-import").addEventListener("click", () => $("import-file").click());
@@ -1333,41 +932,24 @@ function wireSettings() {
     if (f) importData(f);
   });
   $("btn-wipe").addEventListener("click", () => {
-    if (!confirmInline("This erases your keys, playbooks, callers and past calls from this device.")) return;
-    for (const k of Object.keys(localStorage)) if (k.startsWith("hh-open.") || k.startsWith("helpinghand.")) localStorage.removeItem(k);
+    if (!confirmTwice("Erase your keys, playbooks, people and calls from this device?")) return;
+    for (const k of Object.keys(localStorage)) if (/^(hh|hh2|hh-open|helpinghand)[.]/.test(k)) localStorage.removeItem(k);
     location.reload();
   });
-  $("btn-wizard").addEventListener("click", () => {
-    $("settings-dialog").close();
-    openWizard();
-  });
+  $("btn-tour").addEventListener("click", openTour);
+  $("btn-onboard-again").addEventListener("click", () => openOnboarding(0));
+
+  if (!("documentPictureInPicture" in window)) $("btn-pop").hidden = true;
 }
 
-// "Install app" button, where the browser offers one.
-function wireInstall() {
-  let prompt = null;
-  window.addEventListener("beforeinstallprompt", (e) => {
-    e.preventDefault();
-    prompt = e;
-    $("btn-install").hidden = false;
-  });
-  $("btn-install").addEventListener("click", async () => {
-    if (!prompt) return;
-    prompt.prompt();
-    await prompt.userChoice.catch(() => {});
-    prompt = null;
-    $("btn-install").hidden = true;
-  });
-  window.addEventListener("appinstalled", () => ($("btn-install").hidden = true));
-}
+// ==================================================================== start
 
 if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost" || location.hostname === "127.0.0.1")) {
   navigator.serviceWorker.register("./sw.js").catch(() => {});
 }
 
 wire();
-fillSettings();
-// Pop out only exists in desktop Chrome and Edge.
-if (!("documentPictureInPicture" in window)) $("btn-pop").hidden = true;
-if (/Android|iPhone|iPad/i.test(navigator.userAgent)) for (const k of document.querySelectorAll("#btn-help kbd")) k.hidden = true;
-if (!settings().wizardDone) openWizard();
+initBuilder({ toast, go, startFlow: (id) => startFlow("coach", id), confirmTwice });
+initOnboarding({ toast, go, startPractice: () => startFlow("practice"), onDone: () => route() });
+route();
+if (!S.settings().onboarded) openOnboarding(0);
