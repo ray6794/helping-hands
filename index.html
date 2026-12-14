@@ -1,0 +1,483 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Helping Hands · Live Call Coach</title>
+  <meta name="description" content="A live call coach that listens to your call and suggests what to say next. Runs in your browser with your own keys." />
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
+  <link rel="stylesheet" href="./style.css" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <meta name="theme-color" content="#16213e" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <img class="shield" src="./icon.svg" alt="" />
+      <span class="wordmark">
+        <b>Helping Hands</b>
+        <small id="brand-sub">Live Call Coach</small>
+      </span>
+    </div>
+    <div class="status">
+      <span class="pill" id="pill-claude" title="Claude (coaching)">Claude</span>
+      <span class="pill" id="pill-deepgram" title="Deepgram (live transcription)">Transcription</span>
+      <span class="pill" id="pill-me">Mic off</span>
+      <span class="pill" id="pill-them">Call audio off</span>
+      <span class="timer" id="timer">00:00</span>
+    </div>
+    <div class="actions">
+      <button id="btn-stop" class="danger" hidden>End call</button>
+      <button id="btn-recap" hidden>Recap</button>
+      <button id="btn-wrap" class="primary" hidden>Wrap up</button>
+      <button id="btn-calls" class="ghost">Past calls</button>
+      <button id="btn-install" class="ghost" hidden>Install app</button>
+      <button id="btn-guide" class="ghost">Help</button>
+      <button id="btn-settings" class="ghost">Settings</button>
+    </div>
+  </header>
+  <div class="dawn-rule"></div>
+
+  <main class="layout">
+    <!-- Call setup -->
+    <section class="panel prep" id="prep">
+      <div id="setup-wizard">
+        <h2 class="panel-title">Set up this call</h2>
+        <ol class="steps">
+          <li data-step="1">Caller</li>
+          <li data-step="2">Playbook</li>
+          <li data-step="3">Audio</li>
+        </ol>
+
+        <div class="step" data-step="1">
+          <label>Caller's number
+            <input id="brief-phone" type="tel" inputmode="tel" placeholder="(555) 555-0123" autocomplete="off" />
+          </label>
+          <p id="brief-match" class="match"></p>
+          <label>Their name <input id="brief-contact" placeholder="Jordan Lee" autocomplete="off" /></label>
+          <label>Company or place <input id="brief-property" placeholder="Acme Dental, Springfield" autocomplete="off" /></label>
+          <label>What you know about this call
+            <textarea id="brief-details" rows="4" placeholder="Found us online, wants a quote before the end of the month..."></textarea>
+          </label>
+          <label class="check"><input type="checkbox" id="brief-remember" checked /> Remember this caller and their playbook</label>
+          <div class="step-nav">
+            <button type="button" id="brief-clear" class="ghost small">New caller</button>
+            <button type="button" id="btn-contacts" class="ghost small">Saved callers</button>
+            <button type="button" class="primary" data-next>Next</button>
+          </div>
+        </div>
+
+        <div class="step" data-step="2" hidden>
+          <p class="hint">A playbook is the template Claude coaches from. Built-ins are read-only: duplicate one to make it yours.</p>
+          <div id="pb-list" class="pb-list" role="radiogroup" aria-label="Playbooks"></div>
+          <div class="pb-new">
+            <button type="button" id="pb-new-blank" class="ghost small">New blank</button>
+            <button type="button" id="pb-new-ai" class="ghost small">New with AI</button>
+          </div>
+          <div class="step-nav">
+            <button type="button" class="ghost" data-back>Back</button>
+            <button type="button" class="primary" data-next>Next</button>
+          </div>
+        </div>
+
+        <div class="step" data-step="3" hidden>
+          <p class="hint">Where is the call?</p>
+          <div id="source-choices" class="choices"></div>
+          <select id="them-source" hidden>
+            <option value="share">share</option>
+            <option value="device">device</option>
+            <option value="room">room</option>
+            <option value="practice">practice</option>
+            <option value="none">none</option>
+          </select>
+          <label id="practice-row" hidden>Practice customer
+            <select id="practice-scenario">
+              <option value="price">Price shopper comparing you to a cheaper option</option>
+              <option value="busy">Busy decision maker who wants the short version</option>
+              <option value="skeptic">Skeptic who was burned by someone before</option>
+              <option value="think">Friendly, but "needs to think about it"</option>
+              <option value="angry">Upset customer with a complaint</option>
+            </select>
+          </label>
+          <label id="them-device-row" hidden>Audio device
+            <select id="them-device"></select>
+          </label>
+          <label>My microphone
+            <select id="me-device"><option value="">Default microphone</option></select>
+          </label>
+          <label class="check"><input type="checkbox" id="auto-coach" checked /> Coach me automatically when they finish talking</label>
+          <label class="check"><input type="checkbox" id="quiet" checked /> Quiet mode: only speak up for questions, objections and key moments</label>
+          <label class="check consent"><input type="checkbox" id="consent" /> Everyone on this call knows it's being transcribed, or the law where we are allows it.</label>
+          <div class="step-nav">
+            <button type="button" class="ghost" data-back>Back</button>
+            <button type="button" id="btn-start" class="primary big">Lock in &amp; start call</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="setup-locked" hidden>
+        <h2 class="panel-title">Locked for this call <span class="lock">&#128274;</span></h2>
+        <div id="locked-summary" class="locked-summary"></div>
+        <p class="hint">Setup unlocks when you press End call. Need to tell Claude something new? Use the Ask box or type a line in the transcript.</p>
+      </div>
+    </section>
+
+    <!-- Coach -->
+    <section class="panel coach-wrap">
+      <div id="coach" class="coach">
+        <div class="coach-head">
+          <span class="coach-title"><img src="./icon.svg" alt="" width="18" height="18" /> Helping Hands</span>
+          <span class="coach-state" id="coach-state">Ready</span>
+          <span class="talk" id="talk" hidden title="Share of words spoken by you">You talk 0%</span>
+          <button id="btn-pop" class="ghost small" title="Float this card above other windows">Pop out</button>
+        </div>
+        <div class="coach-body" id="coach-body">
+          <div class="empty">
+            <p>Set up the call on the left, then press <b>Lock in &amp; start call</b>.</p>
+            <p>Suggestions show up here as the other person talks. Press <kbd>Pop out</kbd> to float this card over your call window.</p>
+          </div>
+        </div>
+        <div class="nudge" id="nudge" hidden></div>
+        <div class="coach-foot">
+          <button id="btn-help" class="primary">Help me now <kbd>Alt+H</kbd></button>
+          <form id="ask-form" class="ask">
+            <input id="ask-input" placeholder="Ask Claude privately (e.g. how do I answer a pricing question?)" autocomplete="off" />
+          </form>
+        </div>
+      </div>
+      <div class="weekly-banner" id="weekly-banner" hidden>
+        <span>Your weekly call report is ready to write.</span>
+        <button type="button" id="btn-weekly-banner" class="primary small">Write it</button>
+        <button type="button" id="btn-weekly-dismiss" class="ghost small">Later</button>
+      </div>
+      <div class="history" id="history"></div>
+    </section>
+
+    <!-- Transcript -->
+    <section class="panel transcript-wrap">
+      <div class="transcript-head">
+        <h2>Live transcript</h2>
+        <span>
+          <button id="btn-swap" class="ghost small" hidden title="Speakerphone mode guesses who is who. Swap if it got it backwards.">Swap You/Them</button>
+          <button id="btn-download" class="ghost small">Download</button>
+        </span>
+      </div>
+      <div class="transcript" id="transcript"></div>
+      <form id="manual-form" class="manual">
+        <select id="manual-who">
+          <option value="them">They said</option>
+          <option value="me">I said</option>
+        </select>
+        <input id="manual-input" placeholder="Type a line if audio missed it" autocomplete="off" />
+      </form>
+    </section>
+  </main>
+
+  <dialog id="recap-dialog">
+    <div class="recap-head">
+      <h2>Call recap</h2>
+      <div>
+        <button id="btn-followup" class="ghost small">Text follow-up</button>
+        <button id="btn-recap-copy" class="ghost small">Copy</button>
+        <button id="btn-recap-close" class="ghost small">Close</button>
+      </div>
+    </div>
+    <div id="recap-body" class="recap-body"></div>
+  </dialog>
+
+  <dialog id="calls-dialog">
+    <div class="recap-head">
+      <h2>Past calls</h2>
+      <span>
+        <button id="btn-weekly" class="ghost small">Weekly report</button>
+        <button id="btn-calls-close" class="ghost small">Close</button>
+      </span>
+    </div>
+    <div id="calls-body" class="recap-body"></div>
+  </dialog>
+
+  <dialog id="settings-dialog">
+    <form id="settings-form" class="settings">
+      <h2>Settings</h2>
+      <p class="hint">Keys are saved only in this browser on this device, and are sent only to Anthropic and Deepgram. Leave a box empty to keep the key you already saved.</p>
+      <label>Anthropic API key (for Claude's coaching) <span class="keystate" id="ks-anthropic"></span>
+        <input id="key-anthropic" type="password" placeholder="sk-ant-..." autocomplete="off" />
+        <span class="hint">Sign in at <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener">platform.claude.com</a>, add a little credit under Billing (about $5 is plenty to start), then create a key under API keys. A Claude.ai subscription alone doesn't include API access.</span>
+      </label>
+      <label>Deepgram API key (for live transcription) <span class="keystate" id="ks-deepgram"></span>
+        <input id="key-deepgram" type="password" placeholder="Paste key" autocomplete="off" />
+        <span class="hint">Free sign-up with starter credit at <a href="https://console.deepgram.com" target="_blank" rel="noopener">console.deepgram.com</a>, then create an API key.</span>
+      </label>
+      <label>Claude model
+        <select id="key-model"></select>
+      </label>
+      <div class="row-end">
+        <button type="button" id="btn-forget-keys" class="ghost small danger-text">Remove keys from this device</button>
+        <span class="spacer"></span>
+        <button type="submit" class="primary">Save keys</button>
+      </div>
+
+      <h2>About you</h2>
+      <p class="hint">The built-in playbooks use this, so the coaching fits your work. It saves as you type.</p>
+      <label>Your name (so Claude knows who "you" are)
+        <input id="my-name" placeholder="Alex" autocomplete="off" />
+      </label>
+      <label>Your business or role, and what you offer
+        <textarea id="biz-about" rows="5" placeholder="Smith Plumbing, a 3-person plumbing company in Springfield. Repairs, water heaters, drain cleaning. Licensed and insured. Free estimates. Open Mon to Sat, 7 to 6."></textarea>
+      </label>
+      <label>Standard answers (prices, policies, common questions)
+        <textarea id="biz-answers" rows="5" placeholder="- Service call: $89, waived if we do the job.&#10;- Warranty: 1 year on labor.&#10;- Payment: card, cash or check, due when the job is done."></textarea>
+        <span class="hint">Claude only quotes prices and policies that are written here or in a playbook.</span>
+      </label>
+      <label>Names and words to recognize <input id="biz-keyterms" placeholder="Your business name, products, towns, jargon (comma separated)" /></label>
+      <label>Playbook for unknown callers
+        <select id="unknown-playbook"></select>
+        <span class="hint">Used when a caller's number isn't in your saved callers.</span>
+      </label>
+
+      <h2>Your data</h2>
+      <p class="hint">Everything lives in this browser only. Back it up to move it to another device, or to share your playbooks with someone.</p>
+      <div class="data-row">
+        <button type="button" id="btn-export" class="ghost small">Back up everything</button>
+        <button type="button" id="btn-export-pb" class="ghost small">Share my playbooks</button>
+        <button type="button" id="btn-import" class="ghost small">Import a file</button>
+        <button type="button" id="btn-wipe" class="ghost small danger-text">Erase everything</button>
+        <input type="file" id="import-file" accept=".json,application/json" hidden />
+      </div>
+      <p class="hint">Keys are never included in a backup.</p>
+      <div class="row-end">
+        <button type="button" id="btn-wizard" class="ghost">Run the setup guide again</button>
+        <span class="spacer"></span>
+        <button type="button" id="btn-settings-close" class="ghost">Close</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="pb-dialog">
+    <form id="pb-form" class="settings">
+      <h2 id="pb-title">Playbook</h2>
+      <p id="pb-ro-note" class="hint">Built-in playbooks can't be changed. Press <b>Duplicate to edit</b> to make your own copy.</p>
+      <label>Name <input id="pb-name" placeholder="Spring promotion callbacks" /></label>
+      <label>Type of call
+        <select id="pb-callType">
+          <option>Customer inquiry or quote call</option>
+          <option>Sales call</option>
+          <option>Discovery call</option>
+          <option>Customer support</option>
+          <option>Job interview (I'm the candidate)</option>
+          <option>Negotiation</option>
+          <option>Investor pitch</option>
+          <option>Networking or general</option>
+        </select>
+      </label>
+      <label>Goal <input id="pb-goal" placeholder="Book an appointment this week" /></label>
+      <label>About you and what you offer <textarea id="pb-about" rows="5"></textarea></label>
+      <label>Who they are, questions to ask, objections and answers <textarea id="pb-notes" rows="10"></textarea></label>
+      <label>Names and words to recognize <input id="pb-keyterms" placeholder="Comma separated" /></label>
+      <div class="row-end">
+        <button type="button" id="pb-delete" class="ghost danger-text">Delete</button>
+        <span class="spacer"></span>
+        <button type="button" id="pb-close" class="ghost">Close</button>
+        <button type="button" id="pb-dup" class="ghost">Duplicate to edit</button>
+        <button type="submit" id="pb-save" class="primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="ai-dialog">
+    <form id="ai-form" class="settings">
+      <h2>New playbook with AI</h2>
+      <p class="hint">Describe the kind of call. Claude drafts a playbook, then you review and change anything before saving. It won't make up prices; missing facts show as [fill in].</p>
+      <label>What kind of call is it?
+        <textarea id="ai-desc" rows="5" placeholder="Calling back people who asked for a quote last month but never booked. Goal: get them scheduled before the busy season."></textarea>
+      </label>
+      <label class="check"><input type="checkbox" id="ai-base" checked /> Borrow from the selected playbook</label>
+      <div class="row-end">
+        <button type="button" id="ai-cancel" class="ghost">Cancel</button>
+        <button type="submit" id="ai-go" class="primary">Draft playbook</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="wrap-dialog">
+    <form id="wrap-form" class="settings">
+      <h2>Wrap up this call</h2>
+      <p class="hint" id="wrap-status">Claude is reading the call...</p>
+      <div class="grid2">
+        <label>What happened
+          <select id="wu-outcome">
+            <option value="appointment_set">Appointment, visit or meeting booked</option>
+            <option value="interested">Interested, no appointment yet</option>
+            <option value="talked">Talked, no clear next step</option>
+            <option value="not_now">Not now, check back later</option>
+            <option value="not_interested">Not interested</option>
+            <option value="left_message">Left a message</option>
+            <option value="no_answer">No answer</option>
+          </select>
+        </label>
+        <label>Products or services <input id="wu-services" /></label>
+        <label>Name <input id="wu-name" /></label>
+        <label>Phone <input id="wu-phone" type="tel" /></label>
+        <label>Company <input id="wu-company" /></label>
+        <label>Email <input id="wu-email" type="email" /></label>
+      </div>
+      <label>Address or place <input id="wu-address" placeholder="Street, city, or a video link" /></label>
+      <div class="grid3">
+        <label>Appointment date <input id="wu-date" type="date" /></label>
+        <label>Time <input id="wu-time" type="time" /></label>
+        <label>Minutes <input id="wu-minutes" type="number" min="15" step="15" value="30" /></label>
+      </div>
+      <label>Notes <textarea id="wu-summary" rows="4"></textarea></label>
+      <label>Next step <input id="wu-next" /></label>
+      <div class="row-end wrap-actions">
+        <button type="button" id="wu-close" class="ghost">Close</button>
+        <button type="button" id="wu-ics" class="ghost">Download .ics</button>
+        <button type="button" id="wu-cal" class="ghost">Add to Google Calendar</button>
+        <button type="button" id="wu-copy" class="ghost">Copy notes</button>
+        <button type="submit" id="wu-send" class="primary">Save to past calls</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="followup-dialog">
+    <form id="followup-form" class="settings">
+      <h2>Follow-up text</h2>
+      <p class="hint">Claude drafts it from the call. Read it and change anything before you send.</p>
+      <label>To <input id="fu-to" type="tel" placeholder="(555) 555-0123" /></label>
+      <label>Message <textarea id="fu-text" rows="5" maxlength="1600"></textarea></label>
+      <p class="hint" id="fu-count"></p>
+      <div class="row-end">
+        <button type="button" id="fu-copy" class="ghost">Copy</button>
+        <button type="button" id="fu-close" class="ghost">Close</button>
+        <button type="submit" id="fu-send" class="primary">Open in Messages</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="contacts-dialog">
+    <div class="recap-head">
+      <h2>Saved callers</h2>
+      <span>
+        <button id="contacts-close" class="ghost small">Close</button>
+      </span>
+    </div>
+    <div id="contacts-body" class="recap-body"></div>
+  </dialog>
+
+  <dialog id="wizard-dialog" class="wizard">
+    <div class="settings">
+      <ol class="wz-dots" id="wz-dots"></ol>
+
+      <section class="wz-step" data-wz="0">
+        <div class="wz-hero"><img src="./icon.svg" alt="" /><div><h2 class="wz-title">Welcome to Helping Hands</h2><span class="hint">Your Live Call Coach</span></div></div>
+        <p>Helping Hands listens to your call, writes a live transcript, and quietly suggests what to say next: a line to say, a few talking points, and a heads-up when the other person raises an objection. After the call it writes a recap and a follow-up.</p>
+        <ul class="wz-list">
+          <li><b>Private by design.</b> It runs in this browser. There's no account and no server: your keys, playbooks and calls stay on this device.</li>
+          <li><b>You pay only for what you use.</b> It uses your own Claude and Deepgram keys, usually 30 to 60 cents for a busy half-hour call.</li>
+          <li><b>Make it yours.</b> Start from ready-made playbooks for common calls, then build your own.</li>
+        </ul>
+        <p class="hint">This guide takes about 5 minutes. You can run it again any time from Settings.</p>
+      </section>
+
+      <section class="wz-step" data-wz="1" hidden>
+        <h2 class="wz-title">Connect the two services</h2>
+        <p class="hint">Helping Hands needs one key for coaching (Claude) and one for live transcription (Deepgram). They're saved only on this device.</p>
+        <div class="wz-card">
+          <b>1. Claude key</b>
+          <ol class="wz-small">
+            <li>Open <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener">platform.claude.com</a> and sign in or create an account.</li>
+            <li>Add a little credit under <b>Billing</b> (about $5 is plenty to start). A Claude.ai subscription doesn't include this.</li>
+            <li>Under <b>API keys</b>, create a key and paste it here.</li>
+          </ol>
+          <input id="wz-anthropic" type="password" placeholder="sk-ant-..." autocomplete="off" />
+          <p class="wz-check" id="wz-anthropic-state"></p>
+        </div>
+        <div class="wz-card">
+          <b>2. Deepgram key</b>
+          <ol class="wz-small">
+            <li>Open <a href="https://console.deepgram.com/signup" target="_blank" rel="noopener">console.deepgram.com</a> and sign up (free starter credit, no card needed).</li>
+            <li>Create an API key and paste it here.</li>
+          </ol>
+          <input id="wz-deepgram" type="password" placeholder="Paste key" autocomplete="off" />
+          <p class="wz-check" id="wz-deepgram-state"></p>
+        </div>
+        <label>Claude model <select id="wz-model"></select></label>
+        <button type="button" id="wz-test" class="primary">Save and test keys</button>
+      </section>
+
+      <section class="wz-step" data-wz="2" hidden>
+        <h2 class="wz-title">Tell Claude about you</h2>
+        <p class="hint">The coach uses this on every call so its suggestions fit your work. Write it the way you'd brief a new assistant. You can change it later in Settings.</p>
+        <label>Your first name <input id="wz-name" placeholder="Alex" autocomplete="off" /></label>
+        <label>What do you do? (business or role, what you offer, where)
+          <textarea id="wz-about" rows="4" placeholder="Smith Plumbing, a 3-person plumbing company in Springfield. Repairs, water heaters, drain cleaning. Licensed and insured."></textarea>
+        </label>
+        <label>Prices, policies and standard answers (optional)
+          <textarea id="wz-answers" rows="4" placeholder="- Service call: $89, waived if we do the job.&#10;- Warranty: 1 year on labor.&#10;- We don't take deposits."></textarea>
+          <span class="hint">Claude never makes up prices. If it's not written here or in a playbook, it suggests offering to follow up.</span>
+        </label>
+        <label>Names and words to recognize (optional) <input id="wz-keyterms" placeholder="Your business name, products, towns, jargon" /></label>
+      </section>
+
+      <section class="wz-step" data-wz="3" hidden>
+        <h2 class="wz-title">Your first playbook</h2>
+        <p class="hint">A playbook is a template for one kind of call: the goal, questions to ask, and answers to common objections. Helping Hands comes with these built in:</p>
+        <div id="wz-templates" class="wz-templates"></div>
+        <p>Make one that fits the calls you take most. Pick how:</p>
+        <div class="choices" id="wz-pb-mode">
+          <label class="choice selected"><input type="radio" name="wzpb" value="ai" checked /><span><b>Describe it, Claude drafts it</b><small>Write a sentence or two about the call. You review the draft before saving.</small></span></label>
+          <label class="choice"><input type="radio" name="wzpb" value="template" /><span><b>Start from a template</b><small>Copy a built-in and adjust it.</small></span></label>
+          <label class="choice"><input type="radio" name="wzpb" value="skip" /><span><b>Skip for now</b><small>Use the built-ins. You can make your own any time in step 2 of call setup.</small></span></label>
+        </div>
+        <div id="wz-ai" class="wz-card">
+          <label>What kind of call is it?
+            <textarea id="wz-ai-desc" rows="3" placeholder="People call after seeing our ads and ask what a kitchen remodel costs. Goal: book an in-home estimate this week."></textarea>
+          </label>
+          <button type="button" id="wz-ai-go" class="primary small">Draft my playbook</button>
+        </div>
+        <div id="wz-tpl" class="wz-card" hidden>
+          <label>Template <select id="wz-tpl-pick"></select></label>
+        </div>
+        <div id="wz-draft" class="wz-card" hidden>
+          <label>Name <input id="wz-pb-name" /></label>
+          <label>Goal <input id="wz-pb-goal" /></label>
+          <label>Who they are, questions to ask, objections and answers <textarea id="wz-pb-notes" rows="9"></textarea></label>
+          <label class="check"><input type="checkbox" id="wz-pb-default" checked /> Use this for callers I haven't saved yet</label>
+          <button type="button" id="wz-pb-save" class="primary small">Save playbook</button>
+          <p class="wz-check" id="wz-pb-state"></p>
+        </div>
+      </section>
+
+      <section class="wz-step" data-wz="4" hidden>
+        <h2 class="wz-title">How a call works</h2>
+        <ol class="wz-list">
+          <li><b>Set up the call</b> on the left: the caller, the playbook, and where the call audio comes from.</li>
+          <li>Tick the consent box and press <b>Lock in &amp; start call</b>.</li>
+          <li>Suggestions appear when the other person stops talking. Tap <b>Help me now</b> any time, or type a private question to Claude.</li>
+          <li>Press <b>End call</b>, then <b>Recap</b> or <b>Wrap up</b> for a summary, follow-up text and calendar event.</li>
+        </ol>
+        <div id="wz-device" class="wz-card"></div>
+        <div class="wz-card">
+          <b>Put it on your home screen</b>
+          <p class="wz-small" id="wz-install-how"></p>
+          <button type="button" id="wz-install" class="ghost small" hidden>Install now</button>
+        </div>
+        <p class="hint">Be sure the other person knows the call is being transcribed where the law requires it. The <b>Help</b> button at the top opens the full guide.</p>
+      </section>
+
+      <p class="bad" id="wz-error" hidden></p>
+      <div class="row-end">
+        <button type="button" id="wz-back" class="ghost">Back</button>
+        <span class="spacer"></span>
+        <button type="button" id="wz-later" class="ghost">Finish later</button>
+        <button type="button" id="wz-practice" class="ghost" hidden>Try a practice call</button>
+        <button type="button" id="wz-next" class="primary">Next</button>
+      </div>
+    </div>
+  </dialog>
+
+  <div id="toast" class="toast" hidden></div>
+  <script src="./app.js" type="module"></script>
+</body>
+</html>

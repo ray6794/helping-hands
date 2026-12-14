@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2EC4B6"/>
+      <stop offset="1" stop-color="#5B5BD6"/>
+    </linearGradient>
+    <linearGradient id="hand" gradientUnits="userSpaceOnUse" x1="0" y1="124" x2="0" y2="346">
+      <stop offset="0" stop-color="#2EC4B6"/>
+      <stop offset="1" stop-color="#5B5BD6"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <!-- speech bubble -->
+  <path d="M136 92h240a52 52 0 0 1 52 52v178a52 52 0 0 1-52 52H226l-74 58c-9 7-21 0-19-11l9-47h-6a52 52 0 0 1-52-52V144a52 52 0 0 1 52-52z" fill="#fff"/>
+  <!-- open hand -->
+  <g fill="url(#hand)" transform="translate(12 2)">
+    <rect x="196" y="140" width="30" height="110" rx="15"/>
+    <rect x="232" y="124" width="30" height="126" rx="15"/>
+    <rect x="268" y="132" width="30" height="118" rx="15"/>
+    <rect x="304" y="154" width="28" height="100" rx="14"/>
+    <rect x="186" y="196" width="32" height="112" rx="16" transform="rotate(-36 202 292)"/>
+    <path d="M196 226h136v52c0 40-30 68-68 68s-68-28-68-68z"/>
+  </g>
+  <!-- spark: the suggestion -->
+  <path d="M376 104c4 22 12 30 34 34-22 4-30 12-34 34-4-22-12-30-34-34 22-4 30-12 34-34z" fill="#FFB547"/>
+</svg>
