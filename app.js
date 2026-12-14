@@ -622,7 +622,16 @@ async function weeklyReport() {
 
 // ================================================================= settings
 
+function renderSnap() {
+  const s = S.snapshotInfo();
+  $("snap-state").textContent = s
+    ? `Restore point from ${new Date(s.at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}: ${s.playbooks} of your playbook${s.playbooks === 1 ? "" : "s"}, ${s.calls} call${s.calls === 1 ? "" : "s"}.`
+    : "No restore point yet.";
+  $("btn-snap-restore").hidden = $("btn-snap-delete").hidden = !s;
+}
+
 function renderSettings() {
+  renderSnap();
   const k = hasKeys();
   for (const [id, on] of [["ks-anthropic", k.claude], ["ks-deepgram", k.deepgram]]) {
     $(id).textContent = on ? "Connected" : "Not set";
@@ -932,9 +941,27 @@ function wire() {
     if (f) importData(f);
   });
   $("btn-wipe").addEventListener("click", () => {
-    if (!confirmTwice("Erase your keys, playbooks, people and calls from this device?")) return;
-    for (const k of Object.keys(localStorage)) if (/^(hh|hh2|hh-open|helpinghand)[.]/.test(k)) localStorage.removeItem(k);
+    const keep = $("reset-keep-keys").checked;
+    if (!confirmTwice(keep ? "Reset the app to brand new (keys kept)?" : "Reset the app to brand new, keys included?")) return;
+    S.resetApp(keep);
+    location.replace(location.pathname);
+  });
+  $("btn-snap-save").addEventListener("click", () => {
+    if (S.snapshotInfo() && !confirmTwice("Replace your restore point with how things are now?")) return;
+    S.saveSnapshot();
+    renderSnap();
+    toast("Restore point saved. Play around, then come back here to undo it all.");
+  });
+  $("btn-snap-restore").addEventListener("click", () => {
+    if (!confirmTwice("Go back to the restore point? Anything since then is lost.")) return;
+    S.restoreSnapshot();
+    location.replace(location.pathname + "#settings");
     location.reload();
+  });
+  $("btn-snap-delete").addEventListener("click", () => {
+    if (!confirmTwice("Delete the restore point?")) return;
+    S.deleteSnapshot();
+    renderSnap();
   });
   $("btn-tour").addEventListener("click", openTour);
   $("btn-onboard-again").addEventListener("click", () => openOnboarding(0));

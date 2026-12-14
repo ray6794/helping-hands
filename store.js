@@ -221,3 +221,37 @@ export function addReport(text) {
   r.unshift({ at: Date.now(), text });
   localStorage.setItem(REPORTS, JSON.stringify(r.slice(0, 12)));
 }
+
+// ---------------------------------------------------------------- sandbox
+// A restore point is a copy of everything except keys. It survives a reset.
+const SNAP = "hh-sandbox.snapshot";
+export function snapshotInfo() {
+  try {
+    const s = JSON.parse(localStorage.getItem(SNAP) || "null");
+    return s && { at: s.at, calls: (s.data[CALLS] ? JSON.parse(s.data[CALLS]) : []).length, playbooks: (JSON.parse(s.data[DATA] || "{}").mine || []).length };
+  } catch {
+    return null;
+  }
+}
+export function saveSnapshot() {
+  const data = {};
+  for (const k of STORAGE_KEYS) if (localStorage.getItem(k) != null) data[k] = localStorage.getItem(k);
+  localStorage.setItem(SNAP, JSON.stringify({ at: Date.now(), data }));
+}
+export function restoreSnapshot() {
+  const s = JSON.parse(localStorage.getItem(SNAP) || "null");
+  if (!s) return false;
+  for (const k of STORAGE_KEYS) localStorage.removeItem(k);
+  for (const [k, v] of Object.entries(s.data)) localStorage.setItem(k, v);
+  return true;
+}
+export function deleteSnapshot() {
+  localStorage.removeItem(SNAP);
+}
+export function resetApp(keepKeys) {
+  for (const k of Object.keys(localStorage)) {
+    if (keepKeys && k === "hh-open.keys.v1") continue;
+    if (/^(hh|hh2|hh-open|helpinghand)[.]/.test(k)) localStorage.removeItem(k);
+  }
+  sessionStorage.clear();
+}

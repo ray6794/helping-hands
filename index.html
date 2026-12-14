@@ -406,9 +406,24 @@
           <button class="btn small" id="btn-export">Back up everything</button>
           <button class="btn small" id="btn-export-pb">Share my playbooks</button>
           <button class="btn small" id="btn-import">Import a file</button>
-          <button class="btn small danger-text" id="btn-wipe">Erase everything</button>
           <input type="file" id="import-file" accept=".json,application/json" hidden />
         </div>
+      </div>
+
+      <div class="card">
+        <h2>Sandbox</h2>
+        <p class="hint">Try things freely. Save a restore point, play around, then go back to it. Or reset the app to brand new.</p>
+        <p class="snap-state" id="snap-state">No restore point yet.</p>
+        <div class="row wrap">
+          <button class="btn small" id="btn-snap-save">Save restore point</button>
+          <button class="btn small primary" id="btn-snap-restore" hidden>Go back to restore point</button>
+          <button class="btn small ghost" id="btn-snap-delete" hidden>Delete restore point</button>
+        </div>
+        <label class="toggle"><input type="checkbox" id="reset-keep-keys" checked /><span><b>Keep my keys when resetting</b><small>So you don't have to paste them again.</small></span></label>
+        <div class="row wrap">
+          <button class="btn small danger-text" id="btn-wipe">Reset app to brand new</button>
+        </div>
+        <p class="hint">Reset erases playbooks you made, saved people, calls, reports and settings on this device, then opens first-time setup. Your restore point is kept.</p>
       </div>
 
       <div class="block card">

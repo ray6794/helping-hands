@@ -372,3 +372,4 @@ body.pip { background: var(--card); }
 body.pip .coach { border-radius: 0; height: 100vh; box-shadow: none; }
 body.pip .coach-body { flex: 1; overflow-y: auto; }
 body.pip .say { font-size: 19px; }
+.snap-state { background: var(--soft); border: 1px solid var(--line); border-radius: 12px; padding: 8px 12px; font-size: 14px; margin: 0 0 10px; }
