@@ -482,7 +482,7 @@ async function requestCoach(mode, question) {
     }
     state.lastCoachText = text;
     const secs = (ms) => (ms / 1000).toFixed(1);
-    const speed = firstAt ? ` · ${secs(firstAt - t0)} s` : "";
+    const speed = "";
     setCoachState(`${mode === "ask" ? "Answer" : "Suggestion"}${speed}`, "ok");
     if (firstAt) (state.speeds ||= []).push(firstAt - t0);
   } catch (err) {
@@ -542,6 +542,7 @@ async function startCall() {
     return;
   }
   $("btn-start").disabled = true;
+  if (state.lines.length) resetCall(); // the last call is already saved under Past calls
   try {
     const mic = await getMicStream();
     let them = null;
@@ -577,8 +578,7 @@ async function startCall() {
     state.timerHandle = setInterval(tick, 1000);
     setLocked(true, $("pill-them").textContent);
     $("btn-stop").hidden = false;
-    $("btn-recap").hidden = true;
-    $("btn-wrap").hidden = true;
+    setStage("live");
     setCoachState("Listening");
     renderCoach("Listening. Suggestions appear here when they finish talking, or press Help me now.");
   } catch (err) {
@@ -605,15 +605,42 @@ function stopCall() {
   setLocked(false);
   afterCall();
   $("btn-stop").hidden = true;
-  $("btn-recap").hidden = state.lines.length === 0;
-  $("btn-wrap").hidden = state.lines.length === 0;
   setCoachState("Call ended");
-  if (state.speeds?.length) {
-    const sorted = [...state.speeds].sort((a, b) => a - b);
-    const med = sorted[Math.floor(sorted.length / 2)] / 1000;
-    toast(`Speed this call: first words of a suggestion in ${med.toFixed(1)} s (median of ${sorted.length}), from when they stopped talking.`, 9000);
-  }
+  const mins = Math.max(1, Math.round((Date.now() - state.startedAt) / 60000));
+  const { me, them, mePct } = talkStats();
+  $("after-sub").textContent = me + them ? `${mins} min · you talked ${mePct}% of the time` : `${mins} min · nothing was transcribed`;
+  setStage(state.lines.some((l) => l.text) ? "ended" : "idle");
   saveCall();
+}
+
+// Which screen the app is on: setting up, on a call, or after a call. Phones
+// show one stage at a time; computers show everything side by side.
+function setStage(name) {
+  document.body.classList.remove("idle", "live", "ended");
+  document.body.classList.add(name);
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
+function resetCall() {
+  state.lines = [];
+  state.themVoices = [];
+  state.lastCoachText = "";
+  renderTranscript();
+  $("history").innerHTML = "";
+  $("timer").textContent = "00:00";
+  for (const doc of docs()) {
+    const t = doc.getElementById("talk");
+    if (t) t.hidden = true;
+    const n = doc.getElementById("nudge");
+    if (n) n.hidden = true;
+  }
+  $("coach-body").innerHTML = state.emptyCoach || "";
+  setCoachState("Ready");
+}
+
+function newCall() {
+  resetCall();
+  setStage("idle");
 }
 
 // ------------------------------------------------------------ past calls --
@@ -1100,6 +1127,22 @@ function wire() {
   $("btn-start").addEventListener("click", startCall);
   $("btn-stop").addEventListener("click", stopCall);
   $("btn-recap").addEventListener("click", showRecap);
+  $("btn-newcall").addEventListener("click", newCall);
+  $("btn-followup-after").addEventListener("click", openFollowup);
+  state.emptyCoach = $("coach-body").innerHTML;
+  setStage("idle");
+  // Phone menu
+  const closeMenu = () => {
+    document.body.classList.remove("menu-open");
+    $("btn-menu").setAttribute("aria-expanded", "false");
+  };
+  $("btn-menu").addEventListener("click", (e) => {
+    e.stopPropagation();
+    const open = document.body.classList.toggle("menu-open");
+    $("btn-menu").setAttribute("aria-expanded", String(open));
+  });
+  $("menu").addEventListener("click", closeMenu);
+  document.addEventListener("click", (e) => !e.target.closest("#menu") && closeMenu());
   // These live inside the floating card, so they work after Pop out too.
   $("btn-help").addEventListener("click", () => requestCoach("help"));
   $("btn-pop").addEventListener("click", popOut);

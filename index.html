@@ -27,15 +27,13 @@
       <span class="pill" id="pill-them">Call audio off</span>
       <span class="timer" id="timer">00:00</span>
     </div>
-    <div class="actions">
-      <button id="btn-stop" class="danger" hidden>End call</button>
-      <button id="btn-recap" hidden>Recap</button>
-      <button id="btn-wrap" class="primary" hidden>Wrap up</button>
+    <button id="btn-menu" class="menu-btn" aria-label="Menu" aria-expanded="false"><span></span><span></span><span></span></button>
+    <nav class="actions" id="menu">
       <button id="btn-calls" class="ghost">Past calls</button>
       <button id="btn-install" class="ghost" hidden>Install app</button>
       <button id="btn-guide" class="ghost">Help</button>
       <button id="btn-settings" class="ghost">Settings</button>
-    </div>
+    </nav>
   </header>
   <div class="dawn-rule"></div>
 
@@ -123,26 +121,42 @@
       </div>
     </section>
 
+    <div class="stage">
+    <!-- After the call -->
+    <section class="panel after-call" id="after-call">
+      <div class="after-head">
+        <span class="after-check">&#10003;</span>
+        <div><b>Call ended</b><span class="hint" id="after-sub"></span></div>
+      </div>
+      <div class="after-actions">
+        <button id="btn-recap" class="primary">Recap</button>
+        <button id="btn-wrap">Wrap up</button>
+        <button id="btn-followup-after">Text follow-up</button>
+        <button id="btn-newcall" class="ghost">New call</button>
+      </div>
+    </section>
+
     <!-- Coach -->
-    <section class="panel coach-wrap">
+    <section class="coach-wrap">
       <div id="coach" class="coach">
         <div class="coach-head">
           <span class="coach-title"><img src="./icon.svg" alt="" width="18" height="18" /> Helping Hands</span>
           <span class="coach-state" id="coach-state">Ready</span>
           <span class="talk" id="talk" hidden title="Share of words spoken by you">You talk 0%</span>
           <button id="btn-pop" class="ghost small" title="Float this card above other windows">Pop out</button>
+          <button id="btn-stop" class="danger small" hidden>End call</button>
         </div>
         <div class="coach-body" id="coach-body">
           <div class="empty">
-            <p>Set up the call on the left, then press <b>Lock in &amp; start call</b>.</p>
-            <p>Suggestions show up here as the other person talks. Press <kbd>Pop out</kbd> to float this card over your call window.</p>
+            <p><b>Your coaching shows up here.</b> Set up the call, then press <b>Lock in &amp; start call</b>.</p>
+            <p>Each time the other person stops talking, you get a line to say, a few points, and a heads-up when it matters.</p>
           </div>
         </div>
         <div class="nudge" id="nudge" hidden></div>
         <div class="coach-foot">
           <button id="btn-help" class="primary">Help me now <kbd>Alt+H</kbd></button>
           <form id="ask-form" class="ask">
-            <input id="ask-input" placeholder="Ask Claude privately (e.g. how do I answer a pricing question?)" autocomplete="off" />
+            <input id="ask-input" placeholder="Ask Claude privately…" autocomplete="off" />
           </form>
         </div>
       </div>
@@ -151,11 +165,10 @@
         <button type="button" id="btn-weekly-banner" class="primary small">Write it</button>
         <button type="button" id="btn-weekly-dismiss" class="ghost small">Later</button>
       </div>
-      <div class="history" id="history"></div>
     </section>
 
     <!-- Transcript -->
-    <section class="panel transcript-wrap">
+    <section class="panel transcript-wrap" id="transcript-wrap">
       <div class="transcript-head">
         <h2>Live transcript</h2>
         <span>
@@ -172,6 +185,12 @@
         <input id="manual-input" placeholder="Type a line if audio missed it" autocomplete="off" />
       </form>
     </section>
+
+    <section class="history-wrap" id="history-wrap">
+      <h2>Earlier suggestions</h2>
+      <div class="history" id="history"></div>
+    </section>
+    </div>
   </main>
 
   <dialog id="recap-dialog">

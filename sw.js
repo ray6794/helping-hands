@@ -1,6 +1,6 @@
 // Lets the installed app open offline (coaching itself needs the internet).
 // Network first, so updates published to the link show up right away.
-const CACHE = "helping-hands-open-v1";
+const CACHE = "helping-hands-open-v2";
 const SHELL = ["./", "./index.html", "./guide.html", "./app.js", "./setup.js", "./wizard.js", "./direct.js", "./prompts.js", "./coach-format.js", "./style.css", "./icon.svg", "./icon-192.png", "./icon-512.png", "./icon-maskable-512.png", "./apple-touch-icon.png", "./manifest.webmanifest"];
 
 self.addEventListener("install", (e) => {

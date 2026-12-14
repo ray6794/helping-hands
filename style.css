@@ -76,7 +76,6 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--blue); outl
 .topbar button.danger { background: var(--red); border-color: var(--red); }
 
 /* Layout */
-.layout { flex: 1; display: grid; grid-template-columns: 330px 1fr 360px; gap: 14px; padding: 14px; min-height: 0; }
 .panel { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; min-height: 0; box-shadow: 0 1px 2px rgba(22, 33, 62, .05); }
 h2 { font-family: ui-rounded, "SF Pro Rounded", "Segoe UI Variable Display", system-ui, sans-serif; font-size: 13px; font-weight: 700; letter-spacing: .02em; color: var(--navy); margin: 4px 0 8px; }
 .panel-title { font-size: 17px; margin: 2px 0 10px; }
@@ -194,10 +193,7 @@ body.pip .coach { border: 0; border-radius: 0; height: 100vh; min-height: 0; }
 body.pip .coach-foot { flex-wrap: wrap; border-radius: 0; }
 body.pip .say { font-size: 18px; }
 
-@media (max-width: 1100px) {
-  .layout { grid-template-columns: 1fr; }
-  .transcript { max-height: 40vh; }
-}
+
 [hidden] { display: none !important; }
 
 /* Talk meter, nudges, past calls */
@@ -256,12 +252,6 @@ body.phone { font-size: 16px; }
 /* Which computer is the engine */
 
 /* Narrow screens (a folded phone) */
-@media (max-width: 700px) {
-  .topbar { flex-wrap: wrap; gap: 8px; }
-  .topbar .status, .topbar .actions { flex-direction: row; flex-wrap: wrap; width: 100%; }
-  .layout { grid-template-columns: 1fr !important; }
-  dialog { max-width: 96vw; }
-}
 
 /* Settings extras */
 .keystate { font-size: 11px; font-weight: 700; padding: 1px 8px; border-radius: 99px; margin-left: 6px; }
@@ -294,3 +284,106 @@ p.wz-small { padding-left: 0; }
 .wz-tpl b { display: block; color: var(--navy); font-size: 13px; }
 .wz-tpl span { color: var(--muted); }
 #wz-error { margin: 8px 0 0; }
+
+/* ============================================================ Layout v2 ==
+   Computers: setup on the left, the call (coach, transcript, earlier
+   suggestions) on the right. Phones: one stage at a time. */
+html, body { height: auto; min-height: 100%; }
+body { display: block; }
+.topbar { position: sticky; top: 0; z-index: 20; gap: 12px; padding: 8px 16px; }
+.dawn-rule { display: none; }
+.topbar::after { content: ""; position: absolute; left: 0; right: 0; bottom: -3px; height: 3px; background: var(--grad); }
+.status { justify-content: flex-end; }
+#pill-claude.ok, #pill-deepgram.ok { display: none; }
+body:not(.live) #pill-me, body:not(.live) #pill-them, body:not(.live) #timer { display: none; }
+.timer { color: #fff; font-weight: 600; }
+.actions button { border-color: transparent; }
+.actions button:hover { background: rgba(255, 255, 255, .08); border-color: transparent; }
+.menu-btn { display: none; }
+
+.layout { display: grid; grid-template-columns: minmax(300px, 360px) minmax(0, 1fr); gap: 16px; padding: 16px; max-width: 1280px; margin: 0 auto; align-items: start; }
+.prep { position: sticky; top: 76px; max-height: calc(100vh - 92px); padding: 16px; }
+.stage { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.coach-wrap { overflow: visible; }
+.coach { min-height: 260px; box-shadow: 0 4px 18px rgba(22, 33, 62, .07); }
+.coach-head { flex-wrap: wrap; }
+.coach-body { min-height: 150px; }
+.coach-body .empty p:first-child { color: var(--navy); }
+.transcript-wrap { padding: 12px 14px; }
+.transcript { max-height: 34vh; min-height: 90px; }
+.transcript:empty::before { content: "The conversation appears here as you talk."; color: var(--muted); font-size: 13px; }
+.history-wrap h2 { margin: 2px 2px 8px; color: var(--muted); text-transform: uppercase; font-size: 11px; letter-spacing: .06em; }
+.history-wrap:has(.history:empty) { display: none; }
+
+/* After the call */
+.after-call { display: none; border: 0; background: var(--grad); color: #fff; padding: 14px 16px; box-shadow: 0 8px 24px rgba(91, 91, 214, .25); }
+body.ended .after-call { display: block; }
+.after-head { display: flex; gap: 12px; align-items: center; margin-bottom: 12px; }
+.after-head b { display: block; font-size: 17px; }
+.after-head .hint { color: rgba(255, 255, 255, .85); margin: 0; font-size: 13px; }
+.after-check { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: rgba(255, 255, 255, .22); font-weight: 800; }
+.after-actions { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.after-actions button { background: rgba(255, 255, 255, .16); color: #fff; border-color: rgba(255, 255, 255, .35); padding: 10px 8px; }
+.after-actions button.primary { background: #fff; color: var(--blue); border-color: #fff; }
+.after-actions button:hover { background: rgba(255, 255, 255, .28); border-color: #fff; }
+.after-actions button.primary:hover { background: #f1f1ff; }
+
+/* Live: the setup panel shrinks to its locked summary */
+body.live .coach { border-color: var(--blue); box-shadow: 0 0 0 3px rgba(91, 91, 214, .12), 0 6px 22px rgba(22, 33, 62, .08); }
+#btn-stop { margin-left: auto; }
+body.ended .coach-foot, body.ended .nudge { display: none; }
+
+/* ---------------------------------------------------------------- phones */
+@media (max-width: 760px) {
+  body { font-size: 15px; }
+  .topbar { flex-wrap: nowrap; padding: 8px 12px; padding-top: max(8px, env(safe-area-inset-top)); }
+  .brand .shield { width: 34px; height: 34px; border-radius: 9px; }
+  .wordmark b { font-size: 17px; }
+  .wordmark small { font-size: 11px; }
+  .status { flex: 1; flex-wrap: nowrap; overflow: hidden; gap: 4px; }
+  .status .pill { font-size: 11px; padding: 2px 7px; white-space: nowrap; }
+  body.live #pill-me, body.live #pill-them { display: none; }
+  .menu-btn { display: inline-flex; flex-direction: column; justify-content: center; gap: 4px; width: 40px; height: 38px; padding: 9px; background: transparent; border-color: rgba(255, 255, 255, .25); }
+  .menu-btn span { display: block; height: 2px; background: #fff; border-radius: 2px; }
+  .actions { display: none; position: absolute; right: 10px; top: 54px; flex-direction: column; gap: 2px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 6px; min-width: 190px; box-shadow: 0 14px 40px rgba(22, 33, 62, .25); }
+  body.menu-open .actions { display: flex; }
+  .topbar .actions button { color: var(--navy); text-align: left; padding: 11px 12px; font-size: 15px; }
+  .topbar .actions button:hover { background: var(--tint); }
+
+  .layout { display: block; padding: 10px; }
+  .panel { border-radius: 14px; }
+  .prep { position: static; max-height: none; padding: 16px 14px; }
+  .stage { gap: 10px; }
+  input, select, textarea { font-size: 16px; padding: 10px 12px; } /* no zoom on focus */
+  .steps li { font-size: 13px; padding: 8px 2px; }
+  .step-nav button { padding: 11px 16px; }
+  .step-nav .primary { flex: 1; }
+  #btn-start { width: 100%; padding: 14px; font-size: 16px; }
+
+  /* One stage at a time */
+  body.idle .stage { display: none; }
+  body.live .prep, body.ended .prep { display: none; }
+
+  .coach { min-height: 0; }
+  .coach-head { padding: 10px 12px; }
+  .coach-title { display: none; }
+  #btn-pop { display: none; }
+  .coach-body { padding: 14px; min-height: 120px; }
+  .say { font-size: 21px; }
+  .points { font-size: 16px; }
+  .coach-foot { flex-direction: column; padding: 10px 12px; }
+  body.live .coach-foot { position: sticky; bottom: 0; z-index: 5; padding-bottom: max(10px, env(safe-area-inset-bottom)); box-shadow: 0 -6px 16px rgba(22, 33, 62, .08); }
+  #btn-help { width: 100%; padding: 13px; font-size: 16px; }
+  .transcript { max-height: 32vh; }
+  .manual select { width: 104px; }
+  .after-actions { grid-template-columns: 1fr 1fr; }
+  .after-actions button { padding: 12px 8px; font-size: 15px; }
+
+  dialog { width: 100vw; max-width: 100vw; max-height: 92vh; margin: auto 0 0; border-radius: 18px 18px 0 0; }
+  dialog.wizard { width: 100vw; }
+  .settings { padding: 16px; max-height: 92vh; }
+  .recap-body { padding: 6px 16px 20px; max-height: calc(92vh - 60px); }
+  .row-end { flex-wrap: wrap; }
+  .toast { left: 10px; right: 10px; transform: none; bottom: 84px; max-width: none; }
+  .contacts td { white-space: normal; }
+}
