@@ -166,7 +166,7 @@ function renderQuestions() {
 // --- objections
 function renderObjections() {
   $("b-objections").innerHTML =
-    pb.objections.map((o, n) => `<div class="edit-row"><div class="pair"><input value="${esc(o.q)}" placeholder="What they say" /><textarea rows="2" placeholder="Your best answer (or let Claude write one)">${esc(o.a)}</textarea></div><button class="icon-btn" data-rmo="${n}" aria-label="Remove">✕</button></div>`).join("") ||
+    pb.objections.map((o, n) => `<div class="edit-row"><div class="pair"><input value="${esc(o.q)}" placeholder="What they say" /><textarea rows="2" placeholder="Your best answer (or let the AI write one)">${esc(o.a)}</textarea></div><button class="icon-btn" data-rmo="${n}" aria-label="Remove">✕</button></div>`).join("") ||
     `<p class="hint">No pushback yet. Add what people say, or tap a common one.</p>`;
   const have = new Set(pb.objections.map((o) => o.q.toLowerCase()));
   $("b-o-ideas").innerHTML = COMMON_OBJECTIONS.filter((q) => !have.has(q.toLowerCase())).map((q) => `<button class="chip add" data-addo="${esc(q)}">${esc(q)}</button>`).join("");
@@ -206,7 +206,7 @@ function save(andUse) {
 
 function needClaude() {
   if (hasKeys().claude) return true;
-  deps.toast("Connect your Claude key in Settings to use this.", 4000);
+  deps.toast("Connect your AI key in Settings to use this.", 4000);
   return false;
 }
 

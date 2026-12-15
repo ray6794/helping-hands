@@ -4,7 +4,8 @@ A live call coach and AI note-taker anyone can open from a link, install on thei
 
 - **Coach me on a call:** live transcript plus suggestions on what to say while you talk.
 - **Transcribe & summarize:** just the transcript, then Krisp-style notes (summary, key points, action items, decisions, open questions, follow-up).
-- **Practice a call:** Claude plays the other person out loud.
+- **Practice a call:** the AI plays the other person out loud.
+- **Pick your AI:** Claude (recommended), ChatGPT, Gemini, OpenRouter (Grok, Llama, DeepSeek, Mistral and more) or any OpenAI-compatible service, with your own key.
 
 After every call: notes, a timestamped transcript, a follow-up text draft and a calendar event. Every call is saved and searchable.
 
@@ -17,7 +18,7 @@ This is a **separate copy** of Ray's Cole's Clean Hands "Helping Hand" app. Noth
 | Branding | Cole's Clean Hands | Helping Hands · Live Call Coach, its own logo |
 | Runs on | A Node engine on the laptop or Legion | Any browser. Static files only, no server |
 | Keys | In the engine's `.env` | Each person's own keys, saved only in their browser |
-| Playbooks | Clean Hands built-ins | 33 templates in 7 groups plus a step-by-step builder (Claude can draft one for you) |
+| Playbooks | Clean Hands built-ins | 33 templates in 7 groups plus a step-by-step builder (the AI can draft one for you) |
 | Notes-only mode | No | Transcribe & summarize, with a searchable calls library |
 | Quo, Clean Hands app, Legion, phone view | Yes | Not included |
 | Sharing | Not shareable | Share a link. Playbooks can be exported and imported |
@@ -28,7 +29,7 @@ This is a **separate copy** of Ray's Cole's Clean Hands "Helping Hand" app. Noth
 - `engine.js`: audio capture, live transcript, coaching, practice partner, pop-out card.
 - `builder.js`: the playbook builder. `onboarding.js`: first-time setup and the separate tour.
 - `templates.js`: the template library. `store.js`: everything saved in the browser.
-- `direct.js`, `prompts.js`, `coach-format.js`: calls to Claude and Deepgram, and the prompts.
+- `direct.js`, `aipicker.js`, `prompts.js`, `coach-format.js`: calls to the chosen AI and Deepgram, the AI picker, and the prompts.
 - `guide.html`: the Getting started manual (linked from Settings, Help).
 - `icon.svg` and PNGs, `manifest.webmanifest`, `sw.js`: logo, install-to-home-screen and offline shell.
 
@@ -49,5 +50,5 @@ Updating: replace the files on the host. Installed copies pick up the new versio
 ## Privacy and security
 
 - No accounts and no server. Keys, playbooks, callers and past calls live in each person's browser storage.
-- During a call, audio goes straight to Deepgram and text goes straight to Anthropic, using that person's keys.
+- During a call, audio goes straight to Deepgram and text goes straight to the AI they picked, using that person's keys.
 - Keys are stored in the browser, so people should only save them on their own devices with a screen lock. Backups never include keys.

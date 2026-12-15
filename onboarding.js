@@ -2,7 +2,8 @@
 // one-minute tour. They're separate on purpose: setup gets you working, the
 // tour just shows what's where.
 
-import { getKeys, saveKeys, DEFAULT_MODEL } from "./direct.js";
+import { getKeys, saveKeys } from "./direct.js";
+import { mountPicker } from "./aipicker.js";
 import * as S from "./store.js";
 
 const $ = (id) => document.getElementById(id);
@@ -11,25 +12,7 @@ let step = 0;
 
 // -------------------------------------------------------------- key checks
 
-async function testClaude(key) {
-  try {
-    const res = await fetch("https://api.anthropic.com/v1/messages", {
-      method: "POST",
-      headers: { "content-type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01", "anthropic-dangerous-direct-browser-access": "true" },
-      body: JSON.stringify({ model: getKeys().model || DEFAULT_MODEL, max_tokens: 16, messages: [{ role: "user", content: "Reply with OK." }] }),
-      signal: AbortSignal.timeout(20000),
-    });
-    if (res.ok) return "";
-    const err = await res.json().catch(() => ({}));
-    if (res.status === 401) return "That key didn't work. Copy it again from platform.claude.com.";
-    if (/credit balance/i.test(err.error?.message || "")) return "The key works, but the account has no credit yet. Add some under Billing.";
-    return err.error?.message || `Claude answered with error ${res.status}.`;
-  } catch {
-    return "Couldn't reach Claude. Check your internet connection.";
-  }
-}
-
-function testDeepgram(key) {
+export function testDeepgram(key) {
   return new Promise((resolve) => {
     let done = false;
     let ws;
@@ -55,32 +38,28 @@ function line(id, ok, text) {
   $(id).textContent = text;
 }
 
+let picker;
+
 async function connect() {
   const k = getKeys();
-  const a = $("ob-anthropic").value.trim() || k.anthropic || "";
   const d = $("ob-deepgram").value.trim() || k.deepgram || "";
   $("ob-error").hidden = true;
-  if (!a || !d) {
-    if (!a) line("ob-anthropic-state", false, "Paste your Claude key.");
-    if (!d) line("ob-deepgram-state", false, "Paste your Deepgram key.");
-    return;
-  }
   const btn = $("ob-test");
   btn.disabled = true;
   btn.textContent = "Checking…";
-  line("ob-anthropic-state", null, "Checking…");
-  line("ob-deepgram-state", null, "Checking…");
-  const [ea, ed] = await Promise.all([testClaude(a), testDeepgram(d)]);
-  line("ob-anthropic-state", !ea, ea || "Connected");
-  line("ob-deepgram-state", !ed, ed || "Connected");
-  saveKeys({ anthropic: a, deepgram: d });
-  $("ob-anthropic").value = "";
-  $("ob-deepgram").value = "";
+  if (d) line("ob-deepgram-state", null, "Checking…");
+  else line("ob-deepgram-state", false, "Paste your Deepgram key.");
+  const [ea, ed] = await Promise.all([picker.connect(), d ? testDeepgram(d) : Promise.resolve("Paste your Deepgram key.")]);
+  if (d) {
+    line("ob-deepgram-state", !ed, ed || "Connected");
+    if (!ed) saveKeys({ deepgram: d });
+  }
+  if (!ed) $("ob-deepgram").value = "";
   btn.disabled = false;
   btn.textContent = "Connect";
   if (!ea && !ed) setTimeout(() => show(2), 600);
   else {
-    $("ob-error").textContent = "Fix the key marked in red, then press Connect again.";
+    $("ob-error").textContent = "Fix what's marked in red, then press Connect again.";
     $("ob-error").hidden = false;
   }
 }
@@ -92,7 +71,8 @@ function show(n) {
   for (const el of document.querySelectorAll("#onboard .ob-step")) el.hidden = Number(el.dataset.o) !== n;
   if (n === 1) {
     const k = getKeys();
-    line("ob-anthropic-state", k.anthropic ? true : null, k.anthropic ? "A key is saved. Paste a new one to replace it." : "");
+    if (!picker) picker = mountPicker($("ob-ai"), "ob-ai");
+    else picker.reset();
     line("ob-deepgram-state", k.deepgram ? true : null, k.deepgram ? "A key is saved. Paste a new one to replace it." : "");
     $("ob-error").hidden = true;
   }
@@ -126,7 +106,7 @@ export function openOnboarding(at = 0) {
 // ------------------------------------------------------------------- tour
 
 const SLIDES = [
-  { art: "✦", t: "Two ways to start", d: "From Home, pick <b>Coach me on a call</b> for live suggestions, or <b>Transcribe &amp; summarize</b> for just notes. <b>Practice</b> lets you rehearse with Claude." },
+  { art: "✦", t: "Two ways to start", d: "From Home, pick <b>Coach me on a call</b> for live suggestions, or <b>Transcribe &amp; summarize</b> for just notes. <b>Practice</b> lets you rehearse with the AI." },
   { art: "▤", t: "Pick a playbook", d: "A playbook tells the coach your goal and how to handle that kind of call. Choose from 30+ templates, or build your own in <b>Playbooks</b>." },
   { art: "💬", t: "Glance, don't read", d: "On the call you get one line to say, a few points, and a heads-up when something matters. Tap <b>Help me now</b> any time." },
   { art: "✓", t: "Notes write themselves", d: "When you end, you get a summary, action items, a follow-up, and calendar details. Every call is saved and searchable under <b>Calls</b>." },

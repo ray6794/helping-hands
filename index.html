@@ -30,7 +30,7 @@
       </header>
 
       <div class="notice warn" id="home-setup" hidden>
-        <b>Finish setting up.</b> Helping Hands needs your Claude and Deepgram keys before it can listen.
+        <b>Finish setting up.</b> Helping Hands needs your AI and Deepgram keys before it can listen.
         <button class="btn small" data-go="#onboard">Finish setup</button>
       </div>
 
@@ -48,7 +48,7 @@
         <button class="start-card" id="start-practice">
           <span class="sc-icon">▶</span>
           <b>Practice a call</b>
-          <small>Claude plays the other person so you can rehearse out loud.</small>
+          <small>The AI plays the other person so you can rehearse out loud.</small>
         </button>
       </div>
 
@@ -111,7 +111,7 @@
         <h1>Where's the conversation?</h1>
         <p class="sub" id="where-sub">So Helping Hands knows how to listen.</p>
         <div class="choices" id="where-list"></div>
-        <label id="scenario-row" hidden>Who should Claude play?
+        <label id="scenario-row" hidden>Who should the AI play?
           <select id="scenario">
             <option value="price">A price shopper comparing you to a cheaper option</option>
             <option value="busy">A busy decision maker who wants the short version</option>
@@ -166,7 +166,7 @@
             <div class="nudge" id="nudge" hidden></div>
             <div class="coach-foot">
               <button id="btn-help" class="btn primary">Help me now</button>
-              <form id="ask-form" class="ask"><input id="ask-input" placeholder="Ask Claude privately…" autocomplete="off" /></form>
+              <form id="ask-form" class="ask"><input id="ask-input" placeholder="Ask the AI privately…" autocomplete="off" /></form>
             </div>
           </div>
           <details class="earlier" id="earlier"><summary>Earlier suggestions</summary><div class="history" id="history"></div></details>
@@ -209,7 +209,7 @@
         <div id="tr-body" class="transcript static"></div>
       </div>
       <div class="tab" data-t="follow" hidden>
-        <p class="sub">Claude drafts a short text from the call. Read it and change anything before you send it.</p>
+        <p class="sub">The AI drafts a short text from the call. Read it and change anything before you send it.</p>
         <label>To <input id="fu-to" type="tel" placeholder="(555) 555-0123" /></label>
         <label>Message <textarea id="fu-text" rows="5"></textarea></label>
         <p class="hint" id="fu-count"></p>
@@ -217,7 +217,7 @@
         <p class="hint">The follow-up email is at the end of the Notes tab.</p>
       </div>
       <div class="tab" data-t="cal" hidden>
-        <p class="sub" id="wrap-status">Claude can pull out any appointment and the contact details from the call.</p>
+        <p class="sub" id="wrap-status">The AI can pull out any appointment and the contact details from the call.</p>
         <button class="btn primary small" id="wu-find">Find details in the call</button>
         <form id="wrap-form" class="form-grid">
           <label>What happened
@@ -260,7 +260,7 @@
       <header class="page-head"><div><h1>Playbooks</h1><p class="sub">Templates that tell the coach how to handle each kind of call.</p></div></header>
       <button class="build-card" data-go="#builder">
         <span class="sc-icon">＋</span>
-        <span><b>Build your own playbook</b><small>A guided builder: start from a template, describe it to Claude, or start blank.</small></span>
+        <span><b>Build your own playbook</b><small>A guided builder: start from a template, describe it to the AI, or start blank.</small></span>
       </button>
       <div class="block" id="pb-mine-wrap" hidden>
         <div class="block-head"><h2>Yours</h2></div>
@@ -287,7 +287,7 @@
         <h1>Build a playbook</h1>
         <p class="sub">A playbook is a template for one kind of call: your goal, who's on the other end, what to ask, and how to answer pushback. How do you want to start?</p>
         <div class="choices">
-          <button class="choice-btn" data-start="ai"><span class="sc-icon">✦</span><span><b>Describe it, Claude drafts it</b><small>Write a sentence or two. You review every step.</small></span></button>
+          <button class="choice-btn" data-start="ai"><span class="sc-icon">✦</span><span><b>Describe it, the AI drafts it</b><small>Write a sentence or two. You review every step.</small></span></button>
           <button class="choice-btn" data-start="template"><span class="sc-icon">▤</span><span><b>Start from a template</b><small>Copy one from the library and make it yours.</small></span></button>
           <button class="choice-btn" data-start="blank"><span class="sc-icon">○</span><span><b>Start blank</b><small>Answer a few questions, one at a time.</small></span></button>
         </div>
@@ -295,7 +295,7 @@
           <label>What kind of call is it, and what do you want out of it?
             <textarea id="b-ai-desc" rows="4" placeholder="People call after seeing our ads and ask what a kitchen remodel costs. I want to book an in-home estimate this week."></textarea>
           </label>
-          <button class="btn primary" id="b-ai-go">Draft it with Claude</button>
+          <button class="btn primary" id="b-ai-go">Draft it with AI</button>
         </div>
         <div id="b-tpl" class="panel-soft" hidden>
           <input class="search" id="b-tpl-search" type="search" placeholder="Search templates" autocomplete="off" />
@@ -327,7 +327,7 @@
         <div class="edit-list" id="b-questions"></div>
         <button class="btn small ghost" id="b-q-add">＋ Add a question</button>
         <div class="chips small" id="b-q-ideas"></div>
-        <button class="btn small" id="b-q-ai">✦ Suggest questions with Claude</button>
+        <button class="btn small" id="b-q-ai">✦ Suggest questions with AI</button>
       </div>
 
       <div class="bstep" data-b="objections" hidden>
@@ -336,7 +336,7 @@
         <div class="edit-list pairs" id="b-objections"></div>
         <button class="btn small ghost" id="b-o-add">＋ Add an objection</button>
         <div class="chips small" id="b-o-ideas"></div>
-        <button class="btn small" id="b-o-ai">✦ Write answers with Claude</button>
+        <button class="btn small" id="b-o-ai">✦ Write answers with AI</button>
       </div>
 
       <div class="bstep" data-b="facts" hidden>
@@ -373,10 +373,11 @@
 
       <div class="block card">
         <h2>Connections</h2>
-        <div class="kv"><span>Claude (coaching and notes)</span><b class="keystate" id="ks-anthropic"></b></div>
+        <div class="kv"><span id="ks-ai-label">AI (coaching and notes)</span><b class="keystate" id="ks-anthropic"></b></div>
         <div class="kv"><span>Deepgram (live transcript)</span><b class="keystate" id="ks-deepgram"></b></div>
-        <div class="row"><button class="btn small" id="btn-keys">Change keys</button></div>
-        <label>Claude model <select id="set-model"></select></label>
+        <div class="row"><button class="btn small" id="btn-keys">Change AI or keys</button></div>
+        <label id="set-model-row"><span id="set-model-label">Model</span> <select id="set-model"></select></label>
+        <p class="hint">Faster, cheaper models give quicker suggestions on live calls.</p>
       </div>
 
       <div class="block card">
@@ -455,14 +456,9 @@
 
       <div class="ob-step" data-o="1" hidden>
         <p class="ob-count">Step 1 of 2</p>
-        <h1>Connect two services</h1>
+        <h1>Connect your AI and Deepgram</h1>
         <p class="sub">Helping Hands uses your own pay-as-you-go keys: about 30 to 60 cents for a busy half-hour call. They're saved only on this device.</p>
-        <div class="key-card">
-          <div class="kc-head"><b>Claude</b><span>writes the coaching and notes</span></div>
-          <ol><li>Open <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener">platform.claude.com</a> and sign in.</li><li>Add about $5 under <b>Billing</b>.</li><li>Create a key under <b>API keys</b> and paste it here.</li></ol>
-          <input id="ob-anthropic" type="password" placeholder="sk-ant-…" autocomplete="off" />
-          <p class="check-line" id="ob-anthropic-state"></p>
-        </div>
+        <div class="key-card" id="ob-ai"></div>
         <div class="key-card">
           <div class="kc-head"><b>Deepgram</b><span>turns speech into text</span></div>
           <ol><li>Sign up free at <a href="https://console.deepgram.com/signup" target="_blank" rel="noopener">console.deepgram.com</a> (starter credit, no card).</li><li>Create an API key and paste it here.</li></ol>
@@ -486,7 +482,7 @@
       <div class="ob-step" data-o="3" hidden>
         <div class="ob-done">✓</div>
         <h1>You're all set</h1>
-        <p class="sub">The best first step is a two-minute practice call: Claude plays a customer, and you see the coach in action.</p>
+        <p class="sub">The best first step is a two-minute practice call: the AI plays a customer, and you see the coach in action.</p>
         <button class="btn primary big wide" id="ob-practice">Try a practice call</button>
         <button class="btn ghost wide" id="ob-home">Go to home</button>
       </div>
@@ -508,10 +504,11 @@
   <!-- ========================================================== KEYS SHEET -->
   <dialog id="keys-sheet" class="sheet">
     <form class="sheet-body" id="keys-form">
-      <h2>Change keys</h2>
-      <p class="hint">Leave a box empty to keep the key you saved. Keys stay on this device.</p>
-      <label>Claude (Anthropic) key <input id="key-anthropic" type="password" placeholder="sk-ant-…" autocomplete="off" /></label>
+      <h2>Change AI or keys</h2>
+      <p class="hint">Pick the AI you want, then Save. Leave a box empty to keep the key you saved. Keys stay on this device.</p>
+      <div class="key-card" id="key-ai"></div>
       <label>Deepgram key <input id="key-deepgram" type="password" placeholder="Paste key" autocomplete="off" /></label>
+      <p class="check-line" id="key-deepgram-state"></p>
       <div class="row end wrap">
         <button type="button" class="btn small danger-text" id="btn-forget-keys">Remove keys</button>
         <span class="spacer"></span>
