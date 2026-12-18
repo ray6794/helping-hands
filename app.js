@@ -3,7 +3,9 @@
 // the tour in onboarding.js. Everything runs in this browser.
 
 import * as E from "./engine.js";
-import { hasKeys, getKeys, saveKeys, forgetKeys, MODELS, DEFAULT_MODEL, structured } from "./direct.js";
+import { hasKeys, getKeys, saveKeys, forgetKeys, structured, currentProvider, providerName, modelFor, setModel } from "./direct.js";
+import { mountPicker, savedModels } from "./aipicker.js";
+import { testDeepgram } from "./onboarding.js";
 import { OUTCOME_RULES, OUTCOME_SCHEMA, prepBlock, formatTranscript } from "./prompts.js";
 import { esc, inline } from "./coach-format.js";
 import { CATEGORIES, TEMPLATES } from "./templates.js";
@@ -229,13 +231,13 @@ const SOURCES = [
   { v: "room", t: IS_PHONE ? "Speakerphone or in person" : "Speakerphone or in the room", d: "A call on speaker, or a meeting. This device's mic hears everyone and tells the voices apart." },
   { v: "none", t: "Just my side", d: "Only your voice is transcribed. You can type their key lines.", when: (m) => m !== "notes" },
   { v: "device", t: "Audio device (advanced)", d: "A loopback or virtual cable carries their side.", when: () => !IS_PHONE },
-  { v: "practice", t: "Practice", d: "Claude plays the other person out loud. Wear headphones.", when: (m) => m === "practice" },
+  { v: "practice", t: "Practice", d: "The AI plays the other person out loud. Wear headphones.", when: (m) => m === "practice" },
 ];
 
 function renderWhere() {
   const list = SOURCES.filter((s) => (flow.mode === "practice" ? s.v === "practice" : s.v !== "practice") && (!s.when || s.when(flow.mode)));
   if (!list.some((s) => s.v === flow.source)) flow.source = list[0].v;
-  $("where-sub").textContent = flow.mode === "practice" ? "Pick who Claude should play." : "So Helping Hands knows how to listen.";
+  $("where-sub").textContent = flow.mode === "practice" ? "Pick who the AI should play." : "So Helping Hands knows how to listen.";
   $("where-list").innerHTML = list
     .map((s, i) => `<label class="choice ${s.v === flow.source ? "on" : ""}"><input type="radio" name="src" value="${s.v}" ${s.v === flow.source ? "checked" : ""}/><span><b>${s.t}${i === 0 && list.length > 1 ? `<span class="badge">Recommended</span>` : ""}</b><small>${s.d}</small></span></label>`)
     .join("");
@@ -274,7 +276,7 @@ function renderReady() {
     room: ["Put the call on speaker near this device, or place it between you in a meeting.", "If it mixes up who's who, tap <b>Swap you / them</b>."],
     none: ["Only your voice is transcribed. Type their key lines in the box under the transcript."],
     device: ["Pick the device that carries their audio under Microphone on the previous step."],
-    practice: ["Wear headphones. Claude speaks first; answer out loud.", "End the call when you've reached a next step, then read your notes for feedback."],
+    practice: ["Wear headphones. The AI speaks first; answer out loud.", "End the call when you've reached a next step, then read your notes for feedback."],
   }[flow.source] || [];
   $("ready-tips").innerHTML = `<b>Tips</b><ul>${tips.map((t) => `<li>${t}</li>`).join("")}</ul>`;
   $("coach-toggles").hidden = flow.mode === "notes";
@@ -288,7 +290,7 @@ async function beginCall() {
   }
   const k = hasKeys();
   if (!k.claude || !k.deepgram) {
-    toast("Connect your Claude and Deepgram keys first.");
+    toast("Connect your AI and Deepgram keys first.");
     return openOnboarding(1);
   }
   const call = {
@@ -483,14 +485,14 @@ function loadWrap() {
   $("wu-minutes").value = 30;
   const c = current;
   fillWrap({ customerName: c.name, company: c.company, phone: c.phone ? S.prettyPhone(c.phone) : "", ...(c.wrap || {}) });
-  $("wrap-status").textContent = c.wrap ? "Saved with this call. Add it to your calendar or copy the details." : "Claude can pull out any appointment and the contact details from the call.";
+  $("wrap-status").textContent = c.wrap ? "Saved with this call. Add it to your calendar or copy the details." : "The AI can pull out any appointment and the contact details from the call.";
 }
 
 async function findWrap() {
   const c = current;
   const btn = $("wu-find");
   btn.disabled = true;
-  $("wrap-status").textContent = "Claude is reading the call…";
+  $("wrap-status").textContent = "The AI is reading the call…";
   try {
     const now = new Date();
     const today = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
@@ -637,8 +639,15 @@ function renderSettings() {
     $(id).textContent = on ? "Connected" : "Not set";
     $(id).className = `keystate ${on ? "ok" : "bad"}`;
   }
-  $("set-model").innerHTML = MODELS.map(([v, t]) => `<option value="${v}">${esc(t)}</option>`).join("");
-  $("set-model").value = getKeys().model || DEFAULT_MODEL;
+  const p = currentProvider();
+  $("ks-ai-label").textContent = `AI: ${providerName(p)} (coaching and notes)`;
+  $("set-model-label").textContent = `${providerName(p)} model`;
+  const list = savedModels(p);
+  const cur = modelFor(p);
+  const opts = list.some(([v]) => v === cur) || !cur ? list : [[cur, cur], ...list];
+  $("set-model").innerHTML = opts.map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join("");
+  $("set-model").value = cur;
+  $("set-model-row").hidden = !opts.length;
   const set = S.settings();
   const biz = S.business();
   $("set-name").value = set.myName || "";
@@ -909,25 +918,42 @@ function wire() {
 
   // Settings
   for (const id of ["set-name", "set-about", "set-answers", "set-keyterms"]) $(id).addEventListener("input", saveAbout);
-  $("set-model").addEventListener("change", () => saveKeys({ model: $("set-model").value }));
+  $("set-model").addEventListener("change", () => setModel(currentProvider(), $("set-model").value));
   $("set-quiet").addEventListener("change", () => S.saveSetting("quiet", $("set-quiet").checked));
   $("set-auto").addEventListener("change", () => S.saveSetting("autoCoach", $("set-auto").checked));
-  $("btn-keys").addEventListener("click", () => $("keys-sheet").showModal());
+  let keyPicker;
+  $("btn-keys").addEventListener("click", () => {
+    if (!keyPicker) keyPicker = mountPicker($("key-ai"), "key-ai");
+    else keyPicker.reset();
+    $("key-deepgram-state").textContent = "";
+    $("keys-sheet").showModal();
+  });
   $("keys-close").addEventListener("click", () => $("keys-sheet").close());
-  $("keys-form").addEventListener("submit", (e) => {
+  $("keys-form").addEventListener("submit", async (e) => {
     e.preventDefault();
-    const patch = {};
-    if ($("key-anthropic").value.trim()) patch.anthropic = $("key-anthropic").value.trim();
-    if ($("key-deepgram").value.trim()) patch.deepgram = $("key-deepgram").value.trim();
-    saveKeys(patch);
-    $("key-anthropic").value = "";
-    $("key-deepgram").value = "";
-    $("keys-sheet").close();
+    const btn = e.submitter || $("keys-form").querySelector("[type=submit]");
+    btn.disabled = true;
+    btn.textContent = "Checking…";
+    const d = $("key-deepgram").value.trim();
+    const [ea, ed] = await Promise.all([keyPicker.connect(), d ? testDeepgram(d) : Promise.resolve("")]);
+    if (d) {
+      $("key-deepgram-state").className = `check-line ${ed ? "bad" : "ok"}`;
+      $("key-deepgram-state").textContent = ed || "Connected";
+      if (!ed) {
+        saveKeys({ deepgram: d });
+        $("key-deepgram").value = "";
+      }
+    }
+    btn.disabled = false;
+    btn.textContent = "Save";
     renderSettings();
-    toast("Keys saved on this device.", 2500);
+    if (!ea && !ed) {
+      $("keys-sheet").close();
+      toast(`Saved. Helping Hands now uses ${providerName()}.`, 3000);
+    }
   });
   $("btn-forget-keys").addEventListener("click", () => {
-    if (!confirmTwice("Remove both keys from this device?")) return;
+    if (!confirmTwice("Remove all your keys from this device?")) return;
     forgetKeys();
     $("keys-sheet").close();
     renderSettings();

@@ -250,7 +250,7 @@ export function deleteSnapshot() {
 }
 export function resetApp(keepKeys) {
   for (const k of Object.keys(localStorage)) {
-    if (keepKeys && k === "hh-open.keys.v1") continue;
+    if (keepKeys && (k === "hh-open.keys.v1" || k === "hh-open.models.v1")) continue;
     if (/^(hh|hh2|hh-open|helpinghand)[.]/.test(k)) localStorage.removeItem(k);
   }
   sessionStorage.clear();
